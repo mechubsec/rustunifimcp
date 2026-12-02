@@ -11,11 +11,10 @@ WORKDIR /src
 
 ARG CARGO_BUILD_JOBS=4
 
-ENV CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS} \
-    CARGO_NET_RETRY=10
+ENV CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS}
 
 # Fetches the crates.io deps and the mecmcp git deps (public tag v0.36.0).
-RUN for attempt in 1 2 3 4 5; do cargo fetch --locked && exit 0; sleep 5; done; exit 1
+RUN cargo fetch --locked
 
 ENV CARGO_NET_OFFLINE=true
 
