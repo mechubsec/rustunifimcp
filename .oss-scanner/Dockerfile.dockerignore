@@ -1,0 +1,4 @@
+# Takes precedence over the repository's allow-list .dockerignore, which hides
+# packaging/, scripts/ and the root Dockerfile that some tests read.
+.git
+target
