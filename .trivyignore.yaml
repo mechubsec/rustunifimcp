@@ -2,6 +2,7 @@ misconfigurations:
   - id: AVD-DS-0026
     paths:
       - "Dockerfile"
+      - ".oss-scanner/Dockerfile"
     statement: >-
       No HEALTHCHECK, deliberately. The runtime is distroless: it has no shell
       and no utilities, so a HEALTHCHECK command has nothing to execute. The
@@ -10,4 +11,14 @@ misconfigurations:
       while spawning a second process inside a container whose entire point is
       that it contains one. Container orchestrators supervise the process
       through the runtime instead. Same position as rustsdcmcp and
-      RustJunosMCP.
+      RustJunosMCP. The .oss-scanner/Dockerfile is a throwaway build-and-test
+      sandbox that runs once and exits; it is never a service, so there is
+      nothing to probe.
+  - id: AVD-DS-0002
+    paths:
+      - ".oss-scanner/Dockerfile"
+    statement: >-
+      Root by design. This is the offline OSS Scanner build-and-test sandbox:
+      it installs build packages with apt and runs cargo build/test once, then
+      is discarded. It is never pushed, deployed or run as a service. The
+      shipped runtime image (Dockerfile) is distroless and non-root.
