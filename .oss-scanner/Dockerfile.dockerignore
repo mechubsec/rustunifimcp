@@ -1,0 +1,18 @@
+# Takes precedence over the repository's allow-list .dockerignore, which hides
+# packaging/, scripts/ and the root Dockerfile that some tests read.
+.git
+target
+# Gitignored secrets and local config must not reach an image layer on a dev
+# tree. Fixture patterns are narrower than .gitignore's so tests/fixtures stay.
+**/tokens.json
+**/*.tokens.json
+**/controllers.json
+**/.unifi-api-key
+**/.unifikey
+**/*.unifikey
+**/.env
+**/.env.*
+**/*.key
+**/*.pw
+!**/tests/fixtures/**/*-tokens.json
+!**/tests/fixtures/**/*-controllers.json
