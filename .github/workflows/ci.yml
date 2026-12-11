@@ -116,7 +116,7 @@ jobs:
           grep -q 'libgcc_s\.so\.1' <<<"$files" || { echo "FAIL: image lacks libgcc_s.so.1" >&2; exit 1; }
 
       - name: Conformance
-        uses: mechubsec/mecmcp/packaging/conformance@a791d1569154fd6d9bdd6b745bb92dc3afc0eecd
+        uses: mechubsec/mecmcp/packaging/conformance@4d10ee815a2a3b8295c24c37966c9c608046d5b6
         with:
           staging: staging
           manifest: staging/conformance.toml
