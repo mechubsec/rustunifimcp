@@ -206,8 +206,9 @@ pct exec 622 -- mkdir -p /etc/systemd/system/rustunifimcp.service.d
 [Service]
 ExecStart=
 ExecStart=/usr/local/bin/rustunifimcp \
-    --controller-mapping /etc/unifimcp/controllers.json \
-    --controller-token-file /etc/unifimcp/api.key \
+    --controllers-file /etc/unifimcp/controllers.json \
+    --state-file /var/lib/unifimcp/changesets.json \
+    --audit-hmac-key-file /var/lib/unifimcp/audit-hmac.key \
     --transport streamable-http \
     --host 0.0.0.0 \
     --port 30033 \
@@ -220,6 +221,9 @@ ExecStart=/usr/local/bin/rustunifimcp \
     --audit-log-file /var/lib/unifimcp/audit.jsonl \
     --audit-journald
 ```
+
+The controller API key is not a flag: `controllers.json` points at it with
+`api_key_file`.
 
 The empty `ExecStart=` is required: it clears the shipped one before setting a
 new one. **Otherwise both accumulate.**
