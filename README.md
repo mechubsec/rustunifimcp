@@ -129,6 +129,20 @@ raw `.unf` file rather than JSON, which this server does not yet support.
 `restore` is refused permanently; restoring a backup overwrites the entire
 configuration, so it goes through the change-set lifecycle instead.
 
+## Install with your agent
+
+Paste this into Claude Code, Codex, Hermes or another coding agent. It follows
+[guides/agent-install.md](guides/agent-install.md) from the latest release tag,
+verifies the release, and asks before it runs anything:
+
+```text
+Install rustunifimcp from https://github.com/mechubsec/rustunifimcp by following guides/agent-install.md in its latest release tag. Verify the release before installing, ask me where to run it, which UniFi controllers it can reach and what access it gets, and show me every command before you run it.
+```
+
+The agent never needs a secret in chat: you write the controller inventory and
+API key files yourself. This is alpha software, and the latest tag may predate
+the guide until the next release; if so, point the agent at the guide on `main`.
+
 ## Run with Docker (stdio)
 
 The catalog-friendly stdio invocation replaces the image's HTTP `CMD` with
