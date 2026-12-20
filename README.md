@@ -10,6 +10,8 @@
 <p align="center"><strong>Enterprise MCP server for UniFi Network — curated tools, scoped access, audited change control</strong><br>
 <em>a mechub project — sovereign network-security automation</em></p>
 
+<p align="center"><img src="https://img.shields.io/badge/status-beta-yellow" alt="status: beta"></p>
+
 > **Unofficial / community project.** This is an independent community project and does not claim affiliation with or endorsement by Ubiquiti Inc. Product names and trademarks are used only to identify the systems with which the software interoperates.
 
 ---
@@ -35,9 +37,9 @@ configuration and nothing else, which makes it the real test of whether
 
 ## Status
 
-**In daily use on the maintainer's infrastructure (alpha). The dependency on the legacy server is retired.**
+**In daily use on the maintainer's infrastructure (beta). The dependency on the legacy server is retired.**
 
-`rustunifimcp` v0.7.1 serves the full surface — reads, workflows, operational
+`rustunifimcp` v0.8.0 serves the full surface — reads, workflows, operational
 actions, and change control — over TLS from two production guests: LXC 981 in lab
 mode and LXC 982 under two-person control.
 The `unifi-mcp-legacy` registration is gone; nothing routes to the Python
@@ -140,7 +142,7 @@ Install rustunifimcp from https://github.com/mechubsec/rustunifimcp by following
 ```
 
 The agent never needs a secret in chat: you write the controller inventory and
-API key files yourself. This is alpha software, and the latest tag may predate
+API key files yourself. This is beta software, and the latest tag may predate
 the guide until the next release; if so, point the agent at the guide on `main`.
 
 ## Run with Docker (stdio)
