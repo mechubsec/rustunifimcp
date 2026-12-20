@@ -2392,7 +2392,7 @@ dependencies = [
 
 [[package]]
 name = "rustunifimcp"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -2425,7 +2425,7 @@ dependencies = [
 
 [[package]]
 name = "rustunifimcp-core"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "mecmcp-changeset",
  "mecmcp-http",

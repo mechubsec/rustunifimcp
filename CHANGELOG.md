@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-20
+
+### Changed
+
+- Maturity moves from alpha to beta. No tool, schema or behavior changes since v0.7.1.
+
 ## [0.7.1] - 2026-12-20
 
 ### Changed
