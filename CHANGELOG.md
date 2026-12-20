@@ -7,9 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-20
+
+### Changed
+
+- Dependency updates: mecmcp v0.36.0, rmcp, curve25519-dalek 5.1.0 (RUSTSEC-2026-0620), serde/serde_json (advisories and yanks), pin-project-lite (yanked), cargo minor/patch groups, distroless and Rust base images, and GitHub Actions groups.
+- Added OSS Scanner build and threat model.
+
 ### Documentation
 
 - README: `Install with your agent` prompt and `guides/agent-install.md` (verified, user-approved install steps for an AI agent).
+- LXC drop-in example flags fixed, with a docs flag check.
 
 ## [0.7.0] - 2026-11-28
 
