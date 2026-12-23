@@ -13,7 +13,7 @@ ARG CARGO_BUILD_JOBS=4
 
 ENV CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS}
 
-# Fetches the crates.io deps and the mecmcp git deps (public tag v0.40.0).
+# Fetches the crates.io deps and the mecmcp git deps (public tag v0.41.0).
 RUN cargo fetch --locked
 
 ENV CARGO_NET_OFFLINE=true
