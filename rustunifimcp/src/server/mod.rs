@@ -1526,8 +1526,8 @@ impl UnifiServer {
             return tool_error(error);
         }
         // Under --lab-mode a single operator may hold both scopes on purpose
-        // (issued with `token add --allow-self-approval`); the change-set
-        // lab-mode waiver then records the self-approval as a distinct fact.
+        // (issued with `token add --allow-self-approval`); staging then records
+        // the lab-mode waiver as a distinct fact.
         if !self.lab_mode && Self::holds_combined_two_person_control_scope(caller.as_ref()) {
             return tool_error(
                 "two-person control: this caller holds both unifi_stage_change and \
@@ -1617,6 +1617,16 @@ impl UnifiServer {
             return tool_error(format!("staged mutation refused: {e}"));
         }
 
+        // Lab mode approves on staging, so the checks `unifi_approve_change_set`
+        // makes run here, before anything is stored: a waiver must not cover a
+        // plan that apply would refuse.
+        if self.lab_mode
+            && let Err(e) = check_firewall_policy_against_live(&preimage, &mutations)
+                .and_then(|()| check_zone_deletions(&preimage, &mutations))
+        {
+            return tool_error(format!("staged mutation refused: {e}"));
+        }
+
         let staged_count = mutations.len();
         let base = ChangeSetRecord {
             id: args.change_set_id.clone(),
@@ -1700,11 +1710,36 @@ impl UnifiServer {
             );
         }
 
+        // Lab mode approves the owner's set on staging, here rather than at
+        // create: the record first exists above, and the waiver binds the plan
+        // stored with it. After the proposal so the evidence trail never shows a
+        // waiver ahead of its proposal; under the lock so an approve or cancel
+        // cannot land between. Outside lab mode this returns the set `Planned`.
+        let outcome = match self
+            .coordinator
+            .waive_if_lab_mode(args.change_set_id.clone(), device, owner, digest)
+            .await
+        {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                return tool_error(format!(
+                    "change set {} was staged and stored as planned, but the lab-mode \
+                     approval waiver failed ({}): {}. It is NOT approved; cancel it and \
+                     create a new one.",
+                    args.change_set_id,
+                    error.field(),
+                    error.message()
+                ));
+            }
+        };
+
         drop(_publishing);
 
         let result = serde_json::json!({
             "change_set_id": args.change_set_id,
             "staged_count": staged_count,
+            "state": outcome.state.as_str(),
+            "approval_waiver": outcome.approval_waiver,
         });
 
         tool_result(
@@ -1911,8 +1946,9 @@ impl UnifiServer {
     #[tool(
         name = "unifi_approve_change_set",
         description = "Approves a change set for apply. Two-person control: the creating \
-                       token cannot approve its own set unless lab mode waives it, and a \
-                       waiver is recorded as a waiver rather than as an approval. Pass \
+                       token is always refused. In lab mode staging approves the set as a \
+                       waiver, recorded as a waiver rather than as an approval, so there \
+                       is nothing to call. Pass \
                        expected_digest to bind the approval to the plan you read."
     )]
     async fn unifi_approve_change_set(
@@ -1930,8 +1966,8 @@ impl UnifiServer {
             return tool_error(error);
         }
         // Under --lab-mode a single operator may hold both scopes on purpose
-        // (issued with `token add --allow-self-approval`); the change-set
-        // lab-mode waiver then records the self-approval as a distinct fact.
+        // (issued with `token add --allow-self-approval`); staging then records
+        // the lab-mode waiver as a distinct fact.
         if !self.lab_mode && Self::holds_combined_two_person_control_scope(caller.as_ref()) {
             return tool_error(
                 "two-person control: this caller holds both unifi_stage_change and \
@@ -2002,11 +2038,6 @@ impl UnifiServer {
             ));
         }
 
-        // Two-person control when a second principal is present; the lab-mode
-        // waiver only when the owner is approving their own set. The waiver is
-        // a distinct call, not a flag on the approval, so the record says which
-        // of the two happened -- `approver: None` cannot tell "nobody has
-        // approved this" from "this was approved without review".
         // The same lock staging holds. The coordinator emits the approval
         // record itself, copying the recorder's diff hash for this change set,
         // so an approval must not run while a plan is half-published.
@@ -2020,32 +2051,25 @@ impl UnifiServer {
         // context already carries one.
         let approver_identity = Self::approver_identity(caller.as_ref(), &approver);
 
-        let outcome = if approver == record.owner {
-            if !self.lab_mode {
-                return tool_error(
-                    "two-person control: the creating token cannot approve its own change set",
-                );
-            }
-            self.coordinator
-                .waive_approval(
-                    args.change_set_id.clone(),
-                    args.controller.clone(),
-                    approver.clone(),
-                    record.digest.clone(),
-                )
-                .await
-        } else {
-            self.coordinator
-                .approve_change_set(
-                    args.change_set_id.clone(),
-                    args.controller.clone(),
-                    &approver_identity,
-                    record.digest.clone(),
-                )
-                .await
-        };
+        // An owner never approves their own set. Under --lab-mode a staged set is
+        // already approved as a waiver, so there is nothing left for them to do.
+        if approver == record.owner {
+            return tool_error(
+                "two-person control: the creating token cannot approve its own change set \
+                 (under --lab-mode a staged change set is already approved; apply it)",
+            );
+        }
 
-        let outcome = match outcome {
+        let outcome = match self
+            .coordinator
+            .approve_change_set(
+                args.change_set_id.clone(),
+                args.controller.clone(),
+                &approver_identity,
+                record.digest.clone(),
+            )
+            .await
+        {
             Ok(outcome) => outcome,
             Err(error) => {
                 return tool_error(format!(

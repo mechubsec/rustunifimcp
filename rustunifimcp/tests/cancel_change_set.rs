@@ -57,10 +57,10 @@ fn server_with_coordinator() -> (UnifiServer, Arc<ChangesetCoordinator>) {
     let registry =
         Arc::new(ControllerRegistry::load(controllers.path()).expect("load controllers"));
     let coordinator =
-        build_coordinator(None, Duration::from_secs(300), true, None, None).expect("coordinator");
+        build_coordinator(None, Duration::from_secs(300), false, None, None).expect("coordinator");
     let handler = UnifiServer::new(
         registry,
-        true,
+        false,
         coordinator.clone(),
         None,
         mecmcp_audit::DirectCommitPolicy::new(false),

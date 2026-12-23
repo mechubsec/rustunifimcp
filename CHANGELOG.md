@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `--lab-mode` is now the shared mecmcp flag (`LabModeArgs`, mecmcp v0.40.0) and a
+  single operator goes create -> stage -> apply with no approve call: in lab mode
+  `unifi_stage_change` approves the set as a lab-mode waiver (`approver: null`) and
+  reports `state` and `approval_waiver`. It first runs the checks approval runs, and
+  refuses a plan that fails them. If the waiver fails the error says the set is
+  stored as planned and not approved. Outside lab mode nothing changes (#219).
+- `unifi_approve_change_set` always refuses the change set's owner, including in lab
+  mode, where the set is already approved at staging. Approval by a different
+  principal is unchanged.
+- Dependency: mecmcp v0.36.0 -> v0.40.0.
+
 ## [0.8.0] - 2026-12-20
 
 ### Changed

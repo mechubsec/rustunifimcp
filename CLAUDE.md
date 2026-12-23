@@ -22,9 +22,9 @@ TLS.
 - **Two-person control (982):** the token that stages a change set cannot approve
   it. Approval needs a second, distinct `actor_type: human` token.
 - **Lab mode (981):** `--lab-mode` waives the second principal for a single
-  operator. Each approval it records has `approver: null` and
-  `approval_waiver: "lab-mode"`, so a waived approval can still be told apart from a
-  reviewed one.
+  operator: staging a change set approves it, with no approve call. The approval it
+  records has `approver: null` and `approval_waiver: "lab-mode"`, so a waived
+  approval can still be told apart from a reviewed one.
 
 **Do not move either production instance to the other's mode.** Both values of
 `lab_mode` are correct where they are. A mismatch with the table is the fault:

@@ -30,7 +30,7 @@ fn secure(path: &std::path::Path) {
 /// A controller whose endpoint is never reachable and, for the `create`
 /// mutation this test stages, never contacted: `create` has no pre-image to
 /// fetch, so a passing test here never depends on the network.
-fn server() -> UnifiServer {
+fn server(lab_mode: bool) -> UnifiServer {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
     let mut key = tempfile::NamedTempFile::new().expect("create api key file");
@@ -52,11 +52,11 @@ fn server() -> UnifiServer {
 
     let registry =
         Arc::new(ControllerRegistry::load(controllers.path()).expect("load controllers"));
-    let coordinator =
-        build_coordinator(None, Duration::from_secs(300), true, None, None).expect("coordinator");
+    let coordinator = build_coordinator(None, Duration::from_secs(300), lab_mode, None, None)
+        .expect("coordinator");
     UnifiServer::new(
         registry,
-        true,
+        lab_mode,
         coordinator,
         None,
         mecmcp_audit::DirectCommitPolicy::new(false),
@@ -126,7 +126,7 @@ fn create_policy_mutation(name: &str) -> serde_json::Value {
 /// The first stage on a draft succeeds and turns it into a real change set.
 #[tokio::test]
 async fn first_stage_on_a_draft_succeeds() {
-    let handler = server();
+    let handler = server(false);
     let id = create_change_set(handler.clone()).await;
 
     let mut args = create_policy_mutation("a");
@@ -153,7 +153,7 @@ async fn first_stage_on_a_draft_succeeds() {
 /// tells the caller what to do about it.
 #[tokio::test]
 async fn second_stage_into_an_existing_change_set_is_refused() {
-    let handler = server();
+    let handler = server(false);
     let id = create_change_set(handler.clone()).await;
 
     let mut first = create_policy_mutation("a");
@@ -185,4 +185,78 @@ async fn second_stage_into_an_existing_change_set_is_refused() {
         fetched["mutation_count"], 1,
         "the refused second stage must not have merged into the stored plan"
     );
+}
+
+/// Under `--lab-mode` staging is the approval: the stage response and the stored
+/// record are already `approved` with a lab-mode waiver and no approver, so a
+/// single operator goes create -> stage -> apply with no approve call.
+#[tokio::test]
+async fn lab_mode_stage_approves_the_change_set_as_a_waiver() {
+    let handler = server(true);
+    let id = create_change_set(handler.clone()).await;
+
+    let mut args = create_policy_mutation("a");
+    args["change_set_id"] = serde_json::Value::String(id.clone());
+    let staged = call(handler.clone(), "unifi_stage_change", args)
+        .await
+        .expect("stage");
+    assert_eq!(staged["state"], "approved");
+    assert_eq!(staged["approval_waiver"], "lab-mode");
+
+    let fetched = call(
+        handler,
+        "unifi_get_change_set",
+        serde_json::json!({"controller": CONTROLLER, "change_set_id": id}),
+    )
+    .await
+    .expect("get");
+    assert_eq!(fetched["state"], "approved");
+    // `unifi_get_change_set` spells the waiver kind from the record, not the outcome.
+    assert_eq!(fetched["approval_waiver"], "lab_mode");
+    assert!(
+        fetched["approver"].is_null(),
+        "a waiver invents no approver"
+    );
+}
+
+/// Outside lab mode staging leaves the set `planned` and waives nothing.
+#[tokio::test]
+async fn stage_outside_lab_mode_stays_planned() {
+    let handler = server(false);
+    let id = create_change_set(handler.clone()).await;
+
+    let mut args = create_policy_mutation("a");
+    args["change_set_id"] = serde_json::Value::String(id);
+    let staged = call(handler, "unifi_stage_change", args)
+        .await
+        .expect("stage");
+    assert_eq!(staged["state"], "planned");
+    assert!(staged["approval_waiver"].is_null());
+}
+
+/// An owner approving their own set is refused in every mode, lab mode included:
+/// the waiver happens at staging, never through the approve call.
+#[tokio::test]
+async fn owner_cannot_approve_their_own_change_set_even_in_lab_mode() {
+    for lab_mode in [true, false] {
+        let handler = server(lab_mode);
+        let id = create_change_set(handler.clone()).await;
+        let mut args = create_policy_mutation("a");
+        args["change_set_id"] = serde_json::Value::String(id.clone());
+        call(handler.clone(), "unifi_stage_change", args)
+            .await
+            .expect("stage");
+
+        let refused = call(
+            handler,
+            "unifi_approve_change_set",
+            serde_json::json!({"controller": CONTROLLER, "change_set_id": id}),
+        )
+        .await
+        .expect_err("an owner must not approve their own set");
+        assert!(
+            refused.contains("two-person control"),
+            "lab_mode={lab_mode}: got {refused}"
+        );
+    }
 }

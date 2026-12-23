@@ -28,7 +28,8 @@ pub const DESCRIPTIONS: &[(&str, &str)] = &[
          snapshots the current state as a pre-image and defers the actual writes \
          until apply. A `reorder` mutation sets the first-match order of one zone \
          pair's custom firewall policies, and may place a policy created earlier \
-         in the same set by its staged name.",
+         in the same set by its staged name. In lab mode staging also approves the \
+         set, as a recorded waiver, so it can be applied without an approve call.",
     ),
     (
         "unifi_diff_change_set",
@@ -47,9 +48,9 @@ pub const DESCRIPTIONS: &[(&str, &str)] = &[
     (
         "unifi_approve_change_set",
         "Approves a change set for apply. Requires approval by a different principal \
-         than the one who created the set (two-person control); in lab mode the owner \
-         may waive that, and the waiver is recorded as a waiver rather than as an \
-         approval. The approval binds to the digest of the plan and of the preview the \
+         than the one who created the set (two-person control); the owner is always \
+         refused. In lab mode there is nothing to call: staging approves the set as a \
+         waiver, recorded as a waiver rather than as an approval. The approval binds to the digest of the plan and of the preview the \
          approver read, so a change set that moves on afterwards cannot spend it. Pass \
          `expected_digest` to bind the approval to the plan you actually read.",
     ),

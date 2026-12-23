@@ -12,7 +12,7 @@ provenance and SBOM attestations: `ghcr.io/mechubsec/rustunifimcp:<version>` and
 
 | mode | approvals | use it for |
 |---|---|---|
-| **lab mode** (`--lab-mode`) | the same token may stage and approve; the approval records `approver: null`, `approval_waiver: "lab-mode"` | ordinary tool work, reads, single-operator change sets |
+| **lab mode** (`--lab-mode`) | staging approves the set, no approve call; the approval records `approver: null`, `approval_waiver: "lab-mode"` | ordinary tool work, reads, single-operator change sets |
 | **two-person** (no flag) | a second principal must approve before apply | anything that must prove the approval gate holds |
 
 The server announces lab mode at startup, as a `WARN`:
@@ -132,8 +132,8 @@ single operator should combine them: mint with `--allow-self-approval` and run
 the server with `--lab-mode` (section 5). Since 0.6.4 the opt-in is recorded on
 the token's grant (`"self_approval": true`, plus an audit event), and the HTTP
 server warns at startup about a combined token with no recorded opt-in, or on a
-server without `--lab-mode`. A combined token still needs `--actor-type human`
-to approve; the approval records `approval_waiver=lab-mode`.
+server without `--lab-mode`. Staging records the approval as `approval_waiver=lab-mode`;
+the owner does not call `unifi_approve_change_set`.
 
 Then lock the modes down:
 
