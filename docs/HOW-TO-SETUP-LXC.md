@@ -8,7 +8,7 @@ Two rigs are normally built as a pair, because they test different things:
 
 | mode | approvals | use it for |
 |---|---|---|
-| **lab mode** (`--lab-mode`) | the same token may stage and approve; the approval records `approver: null`, `approval_waiver: "lab-mode"` | ordinary tool work, reads, single-operator change sets |
+| **lab mode** (`--lab-mode`) | staging approves the change set at once as a waiver (`approver: null`, `approval_waiver: "lab-mode"`); no approve call is needed | ordinary tool work, reads, single-operator change sets |
 | **two-person** (no flag) | a second principal must approve before apply | anything that must prove the approval gate holds |
 
 Never point a lab-mode server at production controllers. It says so itself at
@@ -287,8 +287,8 @@ The secret is printed **once** and stored hashed. Two things worth knowing:
   `--lab-mode`. Since 0.6.4 the opt-in is recorded on the token's grant
   (`"self_approval": true`, plus an audit event), and the HTTP server warns at
   startup about a combined token with no recorded opt-in, or on a server without
-  `--lab-mode`. A combined token still needs `--actor-type human` to approve; the
-  approval records `approval_waiver=lab-mode`.
+  `--lab-mode`. A combined token is no longer needed to approve in lab mode: staging records
+  the `approval_waiver=lab-mode` waiver itself.
 
 ## 8. Verify
 

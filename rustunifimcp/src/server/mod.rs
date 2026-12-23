@@ -1700,11 +1700,34 @@ impl UnifiServer {
             );
         }
 
+        // The single lab-mode policy point, and it must be last: approval binds
+        // the stored preview, and the coordinator refuses to swap or drop a
+        // preview once one exists. Staging never touches the record again, and
+        // still holds `plan_lock`, so nothing can interleave. Outside lab mode
+        // this returns the set unchanged, still `Planned`.
+        let waived = match self
+            .coordinator
+            .waive_if_lab_mode(args.change_set_id.clone(), device, owner, digest)
+            .await
+        {
+            Ok(output) => output,
+            Err(error) => {
+                return tool_error(format!(
+                    "change set staged, but the lab-mode waiver failed ({}): {}",
+                    error.field(),
+                    error.message()
+                ));
+            }
+        };
+
         drop(_publishing);
 
         let result = serde_json::json!({
             "change_set_id": args.change_set_id,
             "staged_count": staged_count,
+            "state": waived.state.as_str(),
+            "approval_waiver": waived.approval_waiver,
+            "expires_at_unix": waived.expires_at_unix,
         });
 
         tool_result(
@@ -1911,9 +1934,10 @@ impl UnifiServer {
     #[tool(
         name = "unifi_approve_change_set",
         description = "Approves a change set for apply. Two-person control: the creating \
-                       token cannot approve its own set unless lab mode waives it, and a \
-                       waiver is recorded as a waiver rather than as an approval. Pass \
-                       expected_digest to bind the approval to the plan you read."
+                       token never approves its own set. In lab mode a staged set is \
+                       already approved as a recorded waiver (approver null) and needs no \
+                       approve call. Pass expected_digest to bind the approval to the plan \
+                       you read."
     )]
     async fn unifi_approve_change_set(
         &self,
@@ -2002,11 +2026,16 @@ impl UnifiServer {
             ));
         }
 
-        // Two-person control when a second principal is present; the lab-mode
-        // waiver only when the owner is approving their own set. The waiver is
-        // a distinct call, not a flag on the approval, so the record says which
-        // of the two happened -- `approver: None` cannot tell "nobody has
-        // approved this" from "this was approved without review".
+        // The owner never approves their own set, in lab mode or out of it. Lab
+        // mode waives approval at stage time (`waive_if_lab_mode`), recorded as a
+        // waiver with `approver: null`, so there is nothing left for the owner to
+        // approve.
+        if approver == record.owner {
+            return tool_error(
+                "two-person control: the creating token cannot approve its own change set",
+            );
+        }
+
         // The same lock staging holds. The coordinator emits the approval
         // record itself, copying the recorder's diff hash for this change set,
         // so an approval must not run while a plan is half-published.
@@ -2020,30 +2049,15 @@ impl UnifiServer {
         // context already carries one.
         let approver_identity = Self::approver_identity(caller.as_ref(), &approver);
 
-        let outcome = if approver == record.owner {
-            if !self.lab_mode {
-                return tool_error(
-                    "two-person control: the creating token cannot approve its own change set",
-                );
-            }
-            self.coordinator
-                .waive_approval(
-                    args.change_set_id.clone(),
-                    args.controller.clone(),
-                    approver.clone(),
-                    record.digest.clone(),
-                )
-                .await
-        } else {
-            self.coordinator
-                .approve_change_set(
-                    args.change_set_id.clone(),
-                    args.controller.clone(),
-                    &approver_identity,
-                    record.digest.clone(),
-                )
-                .await
-        };
+        let outcome = self
+            .coordinator
+            .approve_change_set(
+                args.change_set_id.clone(),
+                args.controller.clone(),
+                &approver_identity,
+                record.digest.clone(),
+            )
+            .await;
 
         let outcome = match outcome {
             Ok(outcome) => outcome,
@@ -3206,6 +3220,39 @@ mod tests {
                 .is_err(),
             "a waiver outside lab mode is a self-approval"
         );
+    }
+
+    /// The stage-time policy point: lab mode approves the planned set as a
+    /// waiver with no approver and no approve call; otherwise it stays `Planned`.
+    #[tokio::test]
+    async fn waive_if_lab_mode_approves_only_in_lab_mode() {
+        for lab_mode in [true, false] {
+            let coordinator = crate::changeset_state::build_coordinator(
+                None,
+                Duration::from_secs(300),
+                lab_mode,
+                None,
+                None,
+            )
+            .expect("coordinator");
+            let record = planned_record("alice", "home", 300);
+            let (id, digest) = (record.id.clone(), record.digest.clone());
+            coordinator.insert_change_set(record).await.expect("insert");
+
+            let output = coordinator
+                .waive_if_lab_mode(id.clone(), "home".to_owned(), "alice".to_owned(), digest)
+                .await
+                .expect("policy point never errors on a healthy planned set");
+
+            if lab_mode {
+                assert_eq!(output.state, ChangeSetState::Approved);
+                assert_eq!(output.approval_waiver.as_deref(), Some("lab-mode"));
+                assert!(output.approver.is_none(), "no approver is invented");
+            } else {
+                assert_eq!(output.state, ChangeSetState::Planned);
+                assert!(output.approval_waiver.is_none());
+            }
+        }
     }
 
     /// The claim is the only legal route to `Applying`, and an unapproved set

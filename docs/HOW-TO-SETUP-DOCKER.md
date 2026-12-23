@@ -12,17 +12,18 @@ provenance and SBOM attestations: `ghcr.io/mechubsec/rustunifimcp:<version>` and
 
 | mode | approvals | use it for |
 |---|---|---|
-| **lab mode** (`--lab-mode`) | the same token may stage and approve; the approval records `approver: null`, `approval_waiver: "lab-mode"` | ordinary tool work, reads, single-operator change sets |
+| **lab mode** (`--lab-mode`) | staging approves the change set at once as a waiver (`approver: null`, `approval_waiver: "lab-mode"`); no approve call is needed | ordinary tool work, reads, single-operator change sets |
 | **two-person** (no flag) | a second principal must approve before apply | anything that must prove the approval gate holds |
 
 The server announces lab mode at startup, as a `WARN`:
 
 ```
-WARN audit: Running in lab mode — two-person control disabled
+WARN audit: Running in lab mode — two-person approval off; change sets are approved at stage time
 ```
 
-Lab mode does not auto-approve anything: the approval is still a separate
-`unifi_approve_change_set` call, and it may come from the same token. Do not run
+Lab mode approves every change set when `unifi_stage_change` stores it, as a
+waiver (`approver: null`, `approval_waiver: "lab-mode"`). The owner calling
+`unifi_approve_change_set` on their own set is refused in every mode. Do not run
 it against production controllers.
 
 If you see that line and did not intend it, stop and fix the flag.
@@ -132,8 +133,8 @@ single operator should combine them: mint with `--allow-self-approval` and run
 the server with `--lab-mode` (section 5). Since 0.6.4 the opt-in is recorded on
 the token's grant (`"self_approval": true`, plus an audit event), and the HTTP
 server warns at startup about a combined token with no recorded opt-in, or on a
-server without `--lab-mode`. A combined token still needs `--actor-type human`
-to approve; the approval records `approval_waiver=lab-mode`.
+server without `--lab-mode`. A combined token is no longer needed to approve in lab
+mode: staging records the `approval_waiver=lab-mode` waiver itself.
 
 Then lock the modes down:
 
