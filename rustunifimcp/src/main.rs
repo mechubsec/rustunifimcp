@@ -917,10 +917,13 @@ async fn run_inner() -> Result<()> {
     // and running unaudited.
     let audit_sink = init_audit(&cli.common)?;
 
+    cli.lab.warn_if_enabled("rustunifimcp");
+    // Kept as well: the audit sink only receives `target: "audit"` events, and
+    // the shared banner is not one.
     if cli.lab_mode() {
         tracing::warn!(
             target: "audit",
-            "Running in lab mode — two-person control disabled"
+            "Running in lab mode — two-person approval off; change sets are approved at stage time"
         );
     }
 

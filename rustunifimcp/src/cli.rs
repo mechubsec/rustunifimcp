@@ -38,15 +38,15 @@ pub struct UnifiCli {
     #[arg(long, default_value_os_t = default_controllers_file())]
     pub controllers_file: PathBuf,
 
-    /// Run without two-person control for destructive operations.
+    /// Run without two-person approval; lifts no other guard.
     ///
-    /// For a single-operator lab. No approver is invented: a waived change set
-    /// records `approver: null` with a lab-mode waiver, so it stays
+    /// For a single-operator lab. Every change set is approved when it is
+    /// staged, as a lab-mode waiver with `approver: null`, so it stays
     /// distinguishable from one a second person reviewed.
     ///
     /// Spelled identically on every mecmcp server.
-    #[arg(long = "lab-mode")]
-    pub lab_mode: bool,
+    #[command(flatten)]
+    pub lab: mecmcp_runtime::cli::LabModeArgs,
 
     /// Allow direct-commit tools that mutate a device or client in one call
     /// with no change-set approval.
@@ -119,7 +119,7 @@ impl UnifiCli {
     /// Whether lab mode is enabled.
     #[must_use]
     pub fn lab_mode(&self) -> bool {
-        self.lab_mode
+        self.lab.lab_mode
     }
 }
 

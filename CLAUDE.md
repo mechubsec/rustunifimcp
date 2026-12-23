@@ -22,9 +22,10 @@ TLS.
 - **Two-person control (982):** the token that stages a change set cannot approve
   it. Approval needs a second, distinct `actor_type: human` token.
 - **Lab mode (981):** `--lab-mode` waives the second principal for a single
-  operator. Each approval it records has `approver: null` and
-  `approval_waiver: "lab-mode"`, so a waived approval can still be told apart from a
-  reviewed one.
+  operator: `unifi_stage_change` approves the set at once. Each waiver it records has
+  `approver: null` and `approval_waiver: "lab-mode"`, so a waived approval can still be
+  told apart from a reviewed one. No approve call is made, and the owner approving
+  their own set is refused in every mode.
 
 **Do not move either production instance to the other's mode.** Both values of
 `lab_mode` are correct where they are. A mismatch with the table is the fault:
@@ -110,11 +111,11 @@ sees a read-only server with no error explaining the gap.
 no wildcard that includes them.
 
 Do not mistake this for a lab-mode problem. `--lab-mode` does **not** gate tool
-exposure: in `server/mod.rs` it only decides the `approver` / `approval_waiver` fields
-recorded on a change set, and the `write_tool_count` in `unifimcp_status` is a static
+exposure: in `server/mod.rs` it only decides whether a change set is waived (approved with
+`approver: null`, `approval_waiver: "lab-mode"`) when it is staged, and the `write_tool_count` in `unifimcp_status` is a static
 `WRITE_TOOLS.len()`, not a count of what is exposed. Both flags are needed on a
 single-operator deployment, for different reasons — the token scope decides what is
-*advertised*, lab mode decides whether an approval can proceed without a second person.
+*advertised*, lab mode decides whether a staged set is approved without a second person.
 Two-person control is also enforced on the token itself (MEC-503): a token combining
 `unifi_stage_change` and `unifi_approve_change_set` is refused at issuance unless minted
 with `--allow-self-approval`, and refused at call time unless the server runs with

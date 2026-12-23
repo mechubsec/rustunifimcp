@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Lab mode now approves a change set when `unifi_stage_change` stores it, as a `lab-mode` waiver with `approver: null`, matching every other mecmcp server (#219). A single operator no longer calls `unifi_approve_change_set` before apply, and that call by the owner of a set is now refused in lab mode too. The stage result reports `state`, `approval_waiver` and `expires_at_unix`.
+- `--lab-mode` is now the shared `mecmcp_runtime::cli::LabModeArgs`; the flag spelling is unchanged, so existing drop-ins keep working. The startup banner is the shared one, plus the existing `audit` event (its text changed).
+- Dependency updates: mecmcp v0.40.0 (rustls on aws-lc-rs only, metrics 0.25 / metrics-exporter-prometheus 0.19).
+
 ## [0.8.0] - 2026-12-20
 
 ### Changed

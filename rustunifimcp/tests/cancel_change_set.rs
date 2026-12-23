@@ -31,10 +31,14 @@ fn secure(path: &std::path::Path) {
 /// mutation this test stages, never contacted: `create` has no pre-image to
 /// fetch, so a passing test here never depends on the network.
 fn server() -> UnifiServer {
-    server_with_coordinator().0
+    server_with_lab_mode(false).0
 }
 
 fn server_with_coordinator() -> (UnifiServer, Arc<ChangesetCoordinator>) {
+    server_with_lab_mode(false)
+}
+
+fn server_with_lab_mode(lab_mode: bool) -> (UnifiServer, Arc<ChangesetCoordinator>) {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
     let mut key = tempfile::NamedTempFile::new().expect("create api key file");
@@ -56,11 +60,11 @@ fn server_with_coordinator() -> (UnifiServer, Arc<ChangesetCoordinator>) {
 
     let registry =
         Arc::new(ControllerRegistry::load(controllers.path()).expect("load controllers"));
-    let coordinator =
-        build_coordinator(None, Duration::from_secs(300), true, None, None).expect("coordinator");
+    let coordinator = build_coordinator(None, Duration::from_secs(300), lab_mode, None, None)
+        .expect("coordinator");
     let handler = UnifiServer::new(
         registry,
-        true,
+        lab_mode,
         coordinator.clone(),
         None,
         mecmcp_audit::DirectCommitPolicy::new(false),
@@ -257,4 +261,59 @@ async fn a_failed_set_cannot_be_cancelled() {
             .state,
         ChangeSetState::Failed
     );
+}
+
+/// #219: lab mode approves at stage time as a waiver with no approver, so a
+/// single operator needs no approve call; the owner approving is refused.
+#[tokio::test]
+async fn lab_mode_approves_at_stage_time_without_an_approve_call() {
+    let (handler, _) = server_with_lab_mode(true);
+    let id = create_change_set(handler.clone()).await;
+    let staged = call(handler.clone(), "unifi_stage_change", stage_policy(&id))
+        .await
+        .expect("stage");
+    assert_eq!(staged["state"], "approved");
+    assert_eq!(staged["approval_waiver"], "lab-mode");
+
+    let fetched = call(
+        handler.clone(),
+        "unifi_get_change_set",
+        serde_json::json!({"controller": CONTROLLER, "change_set_id": id}),
+    )
+    .await
+    .expect("get");
+    assert_eq!(fetched["state"], "approved");
+    // `unifi_get_change_set` reports the stored waiver kind, spelled `lab_mode`.
+    assert_eq!(fetched["approval_waiver"], "lab_mode");
+    assert!(fetched["approver"].is_null(), "no approver is invented");
+
+    call(
+        handler,
+        "unifi_approve_change_set",
+        serde_json::json!({"controller": CONTROLLER, "change_set_id": id}),
+    )
+    .await
+    .expect_err("the owner never approves their own set");
+}
+
+/// Without lab mode staging leaves the set planned and owner self-approval is
+/// refused.
+#[tokio::test]
+async fn without_lab_mode_a_staged_set_stays_planned() {
+    let (handler, _) = server_with_lab_mode(false);
+    let id = create_change_set(handler.clone()).await;
+    let staged = call(handler.clone(), "unifi_stage_change", stage_policy(&id))
+        .await
+        .expect("stage");
+    assert_eq!(staged["state"], "planned");
+    assert!(staged["approval_waiver"].is_null());
+
+    let refused = call(
+        handler,
+        "unifi_approve_change_set",
+        serde_json::json!({"controller": CONTROLLER, "change_set_id": id}),
+    )
+    .await
+    .expect_err("owner self-approval is refused");
+    assert!(refused.contains("two-person control"), "got: {refused}");
 }

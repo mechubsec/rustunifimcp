@@ -195,7 +195,7 @@ async fn a_token_with_both_scopes_is_refused_calling_stage_change() {
 }
 
 /// MEC-503 F2: under `--lab-mode` a single operator's combined-scope token is
-/// deliberately allowed (the change-set waiver records the self-approval), so
+/// deliberately allowed (lab mode no longer needs it, but the call-time refusal is not applied), so
 /// the call-time two-person refusal must not fire.
 #[tokio::test]
 async fn lab_mode_does_not_refuse_a_combined_scope_token() {
