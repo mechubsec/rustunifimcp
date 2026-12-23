@@ -1617,6 +1617,16 @@ impl UnifiServer {
             return tool_error(format!("staged mutation refused: {e}"));
         }
 
+        // Lab mode approves on staging, so the checks `unifi_approve_change_set`
+        // makes run here, before anything is stored: a waiver must not cover a
+        // plan that apply would refuse.
+        if self.lab_mode
+            && let Err(e) = check_firewall_policy_against_live(&preimage, &mutations)
+                .and_then(|()| check_zone_deletions(&preimage, &mutations))
+        {
+            return tool_error(format!("staged mutation refused: {e}"));
+        }
+
         let staged_count = mutations.len();
         let base = ChangeSetRecord {
             id: args.change_set_id.clone(),
