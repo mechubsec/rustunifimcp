@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-23
+
 ### Changed
 
 - Lab mode now approves a change set when `unifi_stage_change` stores it, as a `lab-mode` waiver with `approver: null`, matching every other mecmcp server (#219). A single operator no longer calls `unifi_approve_change_set` before apply, and that call by the owner of a set is now refused in lab mode too. The stage result reports `state`, `approval_waiver` and `expires_at_unix`.
