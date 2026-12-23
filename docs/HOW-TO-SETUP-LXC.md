@@ -248,6 +248,7 @@ unaffected by the allowlist.
 **The scheme must match the server's TLS configuration:** this plaintext lab rig
 takes `http://` origins (a browser blocks HTTPS→HTTP calls as active mixed
 content). An HTTPS console origin requires `--tls-cert` and `--tls-key`.
+After renewing the pair, send the service a SIGHUP; no restart is needed.
 
 An off-loopback listener (`--host 0.0.0.0` or a LAN address) requires at least
 one `--allowed-origin` to start, even if no browser clients will call it — use

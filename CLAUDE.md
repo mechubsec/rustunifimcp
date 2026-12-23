@@ -94,7 +94,7 @@ Two things that will look like unrelated faults:
 
 Packaging and the installer live in `packaging/`. TLS is terminated by the server
 itself (`--tls-cert` / `--tls-key` from `/etc/unifimcp/tls/`), not by a proxy, so a
-certbot renewal has to land inside the container.
+certbot renewal has to land inside the container, followed by a SIGHUP (no restart).
 
 ## `--tools "*"` means READ-ONLY, not "all tools"
 
