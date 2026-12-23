@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-23
+
 ### Fixed
 
 - In lab mode `unifi_stage_change` runs the live-state checks approval runs before it
