@@ -479,3 +479,33 @@ async fn the_diff_tool_shows_the_old_and_new_order() {
         "{diff}"
     );
 }
+
+/// Lab mode has no approve call left to run the approval checks, so staging runs
+/// them: a plan apply would refuse is neither stored nor recorded as approved,
+/// and the draft survives for a corrected stage.
+#[tokio::test]
+async fn lab_mode_stage_refuses_a_plan_approval_would_refuse() {
+    let shared = seeded();
+    shared.lock().expect("fake lock").policies[0]["report_flow_supported"] = json!(false);
+    let handler = server_for(shared).await;
+
+    let (change_set_id, staged) = stage_through_tool(
+        &handler,
+        json!([{"operation": "update", "kind": "firewall_policy", "id": PREDEFINED,
+                "body": {"report_flow": true}}]),
+    )
+    .await;
+    let refused = staged.expect_err("an unapprovable plan must not be waived through");
+    assert!(refused.contains("report_flow"), "got: {refused}");
+
+    let corrected = call(
+        handler,
+        "unifi_stage_change",
+        json!({"controller": "fake", "change_set_id": change_set_id, "mutations": [
+            {"operation": "update", "kind": "firewall_policy", "id": PREDEFINED,
+             "body": {"report_flow": false}}]}),
+    )
+    .await
+    .expect("the draft is still stageable");
+    assert_eq!(corrected["state"], "approved");
+}
