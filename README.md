@@ -90,10 +90,10 @@ API client with two problems this project exists to fix.
 
 **Tool sprawl.** Its registry auto-registers every public async function in
 `src/tools/` by reflection — 205 functions across 37 modules become roughly
-**270 MCP tools**. Nobody chose that number. `rustunifimcp` targets **22**:
+**270 MCP tools**. Nobody chose that number. `rustunifimcp` targets **23**:
 typed read primitives over a resource enum, a change-control lifecycle, scoped
 operational actions, and four workflows that earn their names. Every one of
-the 22 does real work end to end — none is advertised and then refuses or
+the 23 does real work end to end — none is advertised and then refuses or
 returns an empty result on every call.
 
 **No MCP-layer security.** It listens on plain HTTP with no bearer token, no

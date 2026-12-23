@@ -49,7 +49,7 @@ named gap.
 
 ### Reached through read primitives and workflows instead of directly
 
-The 22-tool surface collapses ~130 legacy tools. **5 read primitives** take a
+The 23-tool surface collapses ~130 legacy tools. **5 read primitives** take a
 `kind` enum; **4 workflows** return aggregated data; the rest are admin,
 operational, and change-set tools.
 
