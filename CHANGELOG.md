@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-26
+
+### Security
+
+- An approval given by `--lab-mode` no longer works once lab mode is off, and an expired approval
+  can no longer start an apply. A plan that lab mode approved before it was switched off has to be
+  cancelled before you plan again.
+- One very long line that repeats a word such as `authentication-key` tens of thousands of times
+  no longer overflows the stack, which stopped the whole server.
+- A PEM private key in text output is masked wherever it starts on a line. A key opened inside a
+  quoted value had only its first line masked, and a key on a single line was not masked at all.
+  **If a client read text with such a key, treat the key as seen and replace it.**
+
+### Changed
+
+- Dependency: mecmcp v0.41.0 -> v0.42.0.
+
 ## [0.10.0] - 2026-12-24
 
 ### Added
