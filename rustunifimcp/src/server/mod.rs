@@ -2138,10 +2138,7 @@ impl UnifiServer {
         // and a human has to look -- which is the honest state, and keeps the
         // approval from being spent twice.
         // Retires a `Planned` set whose window has closed, so the common case
-        // reports "expired" rather than "not approved". It does not cover an
-        // `Approved` one: `retire_if_deadline_passed` only applies the approval
-        // TTL to `Planned`, and otherwise expires only a lapsed lab-mode
-        // waiver. The real gate is after the claim.
+        // reports "expired" rather than "not approved".
         if let Err(error) = self
             .coordinator
             .change_set_status(args.change_set_id.clone(), args.controller.clone())
@@ -2169,16 +2166,8 @@ impl UnifiServer {
             }
         };
 
-        // The deadline, enforced on the record the claim just returned. Nothing
-        // upstream does it: `claim_change_set_for_apply` checks the state and
-        // not the clock, and `change_set_status` applies the approval TTL only
-        // to a `Planned` record -- so an ordinary two-person approval granted
-        // inside the window and applied long after it reached the controller,
-        // which is precisely what `--approval-timeout-secs` exists to stop.
-        //
-        // Here rather than before the claim because the claim is what
-        // serialises: one caller holds it, and it refuses before anything is
-        // written. A pre-claim check alone is a check-then-act race.
+        // The claim refuses an expired approval itself. This catches a deadline
+        // that passes between the claim and here, before anything is written.
         if unix_seconds_now() >= claimed.expires_at_unix {
             let deadline = claimed.expires_at_unix;
             let mut lapsed = claimed;
@@ -3407,13 +3396,10 @@ mod tests {
             .expect("the lapsed record must not block a new plan");
     }
 
-    /// The gate the claim does not provide. `claim_change_set_for_apply`
-    /// checks the state and not the clock, and `change_set_status` applies the
-    /// approval TTL only to a `Planned` record -- so an ordinary two-person
-    /// approval granted inside the window stays claimable indefinitely, which
-    /// is what this asserts is no longer true of the record apply acts on.
+    /// An approval left past its deadline must not start an apply, and the
+    /// refused record must not stay `Approved`.
     #[tokio::test]
-    async fn an_approved_change_set_past_its_deadline_is_still_claimable_upstream() {
+    async fn an_approved_change_set_past_its_deadline_cannot_be_claimed() {
         let coordinator = coordinator_at(None);
         let mut record = planned_record("alice", "home", 300);
         let (id, digest) = (record.id.clone(), record.digest.clone());
@@ -3438,26 +3424,13 @@ mod tests {
             .await
             .expect("update");
 
-        // Neither upstream gate refuses it...
-        let status = coordinator
-            .change_set_status(id.clone(), "home".to_owned())
-            .await
-            .expect("status");
-        assert_eq!(
-            status.state,
-            ChangeSetState::Approved,
-            "change_set_status retires Planned records only"
-        );
-        let claimed = coordinator
+        let refusal = coordinator
             .claim_change_set_for_apply(&id, "home", ApplyHandle::None)
             .await
-            .expect("the claim checks the state, not the clock");
-
-        // ...so the deadline on the claimed record is what apply has to read.
-        assert!(
-            unix_seconds_now() >= claimed.expires_at_unix,
-            "the record apply acts on carries the lapsed deadline"
-        );
+            .expect_err("an expired approval must not start an apply");
+        assert!(refusal.message().contains("expired"), "{refusal:?}");
+        let stored = coordinator.change_set(&id, "home").await.expect("stored");
+        assert_eq!(stored.state, ChangeSetState::Expired);
     }
 
     /// The write path does not enforce the configured ceilings -- only
