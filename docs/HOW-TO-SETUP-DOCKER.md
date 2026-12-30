@@ -1,10 +1,11 @@
 # How to run rustunifimcp in Docker
 
 Runs the server as a container in either **lab mode** or **two-person** mode.
-Written from a working setup built on 2026-09-07 and re-verified against 0.6.5
-on 2026-10-27, from Docker Hub, GHCR and the MCP registry: every command here
-was run, and both modes returned HTTP 401 to an unauthenticated POST, which is
-the success case — serving and enforcing auth.
+Written from a working setup built on 2026-09-07 and re-verified against 0.10.1
+on 2026-12-29: the commands here were run with the GHCR image (except the
+`sudo chown` option in section 2), the three signature checks also passed
+against Docker Hub, and both modes returned HTTP 401 to an unauthenticated POST,
+which is the success case — serving and enforcing auth.
 
 The image is published to two registries with the same digest, signature,
 provenance and SBOM attestations: `ghcr.io/mechubsec/rustunifimcp:<version>` and
@@ -102,7 +103,7 @@ echo 'your-api-key-here' > etc/api.key
 Set the image (section 3 replaces this tag with a pinned digest and verifies it):
 
 ```bash
-image=ghcr.io/mechubsec/rustunifimcp:0.6.5
+image=ghcr.io/mechubsec/rustunifimcp:0.10.1
 ```
 
 Mint a bearer token with the same image — no host binary needed. Override the
@@ -170,12 +171,12 @@ is empty if the image has not been pulled). This replaces the tag in `$image`
 from section 1:
 
 ```bash
-docker pull ghcr.io/mechubsec/rustunifimcp:0.6.5
-image=$(docker inspect ghcr.io/mechubsec/rustunifimcp:0.6.5 \
+docker pull ghcr.io/mechubsec/rustunifimcp:0.10.1
+image=$(docker inspect ghcr.io/mechubsec/rustunifimcp:0.10.1 \
     --format '{{index .RepoDigests 0}}')
 ```
 
-The Docker Hub copy (`docker.io/mechub/rustunifimcp:0.6.5`) has the same digest;
+The Docker Hub copy (`docker.io/mechub/rustunifimcp:0.10.1`) has the same digest;
 the three checks below pass against either registry.
 
 Record the digest value wherever the deployment is tracked — it identifies the
@@ -327,14 +328,12 @@ into a `docker run` command; the shapes are different.
 
 ## Troubleshooting
 
-**`Fatal: failed to serve HTTP router`** — the actual cause is usually a missing
-`--allowed-origin` on an off-loopback listener (`--host 0.0.0.0` or a LAN
-address). Binding anything other than loopback demands an explicit origin
-allow-list. The unhelpful error message is a known gap (mechubsec/mecmcp#358).
+**`Error: non-loopback bind '0.0.0.0' requires at least one --allowed-origin`**
+(or `--allowed-host`) — binding anything other than loopback (`--host 0.0.0.0`
+or a LAN address) demands explicit allow-lists.
 `--allowed-origin` lists the origins of browser applications that call this
 server; clients sending no Origin header (curl, non-browser MCP clients) are
-never matched against it. Note that this server validates its inventory before
-its arguments, so a config error will mask an argument error.
+never matched against it.
 
 **Container exits immediately with no log output** — check `docker logs` on the
 stopped container: `docker ps -a --filter name=unifi-`. Startup validation
