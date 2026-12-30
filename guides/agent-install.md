@@ -7,7 +7,8 @@ https://github.com/mechubsec/rustunifimcp on a user's behalf. Follow the steps
 in order and stop for the user's answer where a step says so. Show every command
 before you run it.
 
-rustunifimcp is **alpha**. Say so to the user up front.
+rustunifimcp is **beta**: it is for a lab, not production gear. Say so to the
+user up front.
 
 ## Rules that always apply
 
@@ -135,7 +136,7 @@ anything. Then read and report:
   Report this to the user: the service will not start until they provide those
   certificates or you write a drop-in (step 6). It does not pass `--lab-mode`
   or `--allow-direct-commit`.
-- The README "Status" and "Design highlights" sections and the
+- The [reference](../docs/reference.md) and the
   [LXC](../docs/HOW-TO-SETUP-LXC.md) and [Docker](../docs/HOW-TO-SETUP-DOCKER.md)
   how-tos. Summarize them.
 - The token scope you intend to mint (see step 4).
@@ -148,8 +149,8 @@ install.
 Ask once, with a recommended default for each:
 
 1. **Deployment.**
-   - *Docker stdio image* for one user (`--transport stdio`; the README "Run
-     with Docker (stdio)" section, also the MCP registry entry): no bearer
+   - *Docker stdio image* for one user (`--transport stdio`; the README "How to
+     install" section, also the MCP registry entry): no bearer
      token and no listening port, so token scopes do not apply. stdio carries
      no caller identity, so change-set approval and direct commits are
      refused.
@@ -210,8 +211,7 @@ in `/etc/unifimcp/tls/`, the stock unit is enough. Otherwise write a site
 drop-in (`/etc/systemd/system/rustunifimcp.service.d/override.conf`) that
 restates the installed unit's `ExecStart` in full, with an empty `ExecStart=`
 first, changing only the bind, TLS and allowed-host flags. Take the flag names
-from `rustunifimcp --help` and the installed unit (the how-to's drop-in example
-uses older names for the controller flags). Plain HTTP needs
+from `rustunifimcp --help` and the installed unit. Plain HTTP needs
 `--allow-insecure-bind` and at least one `--allowed-origin` for a non-loopback
 bind. Never edit the shipped unit.
 
@@ -221,8 +221,8 @@ in-container path in `api_key_file`. Use one ownership scheme throughout: either
 the how-to's `--user "$(id -u):$(id -g)"` with `etc` and `state` owned by the
 host user, or `chown` them to UID 65532 and drop `--user`. Do not mix them.
 
-**Stdio.** Use the README "Run with Docker (stdio)" command with `$image` in
-place of `:latest`, with `controllers.json` and the key in `etc/` and a writable
+**Stdio.** Use the README "How to install" `docker run` command with `$image`
+in place of its tagged image, with `controllers.json` and the key in `etc/` and a writable
 `state/` owned by 65532 (files `0600`). Register the same `docker run --rm -i`
 command in the client.
 
