@@ -927,7 +927,8 @@ async fn run_inner() -> Result<()> {
         );
     }
 
-    // Direct-commit tools (unifi_device_action's `restart`, unifi_client_action's
+    // Direct-commit tools (unifi_device_action's
+    // `restart`/`adopt`/`upgrade`/`port_action`, unifi_client_action's
     // `block`/`unblock`/`reconnect`) mutate a device or client in one call with no
     // change-set approval. Refused by default; logging here mirrors the lab-mode
     // banner above.
@@ -935,9 +936,9 @@ async fn run_inner() -> Result<()> {
     direct_commit.log_startup("rustunifimcp");
     if !cli.allow_direct_commit {
         tracing::info!(
-            "direct-commit tools disabled: unifi_device_action's restart and \
-             unifi_client_action's block/unblock/reconnect are refused on stdio and HTTP \
-             alike. Use --allow-direct-commit to enable them."
+            "direct-commit tools disabled: unifi_device_action's \
+             restart/adopt/upgrade/port_action and unifi_client_action's \
+             block/unblock/reconnect are refused on stdio and HTTP alike. Use --allow-direct-commit to enable them."
         );
     }
 
