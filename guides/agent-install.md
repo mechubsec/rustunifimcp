@@ -223,7 +223,8 @@ host user, or `chown` them to UID 65532 and drop `--user`. Do not mix them.
 
 **Stdio.** Use the README "How to install" `docker run` command with `$image`
 in place of its tagged image, with `controllers.json` and the key in `etc/` and a writable
-`state/` owned by 65532 (files `0600`). Register the same `docker run --rm -i`
+`state/` (files `0600`). That command passes `--user`, so the host user must own
+`etc/` and `state/`; do not `chown` them to 65532. Register the same `docker run --rm -i`
 command in the client.
 
 **Mint the read-only token (HTTP).** Run `token add` as the service user so
