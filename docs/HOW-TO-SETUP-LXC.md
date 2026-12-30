@@ -51,15 +51,15 @@ one since 0.6.2. It already has the layout step 2 describes, `BUILD-INFO`
 included, so after verifying it, skip to step 4.
 
 ```bash
-gh release download v0.6.5 -R mechubsec/rustunifimcp
-sha256sum -c rustunifimcp_0.6.5_amd64.tar.gz.sha256
+gh release download v0.10.1 -R mechubsec/rustunifimcp
+sha256sum -c rustunifimcp_0.10.1_amd64.tar.gz.sha256
 cosign verify-blob \
-  --bundle rustunifimcp_0.6.5_amd64.tar.gz.cosign.bundle \
+  --bundle rustunifimcp_0.10.1_amd64.tar.gz.cosign.bundle \
   --certificate-identity-regexp '^https://github\.com/mechubsec/mecmcp/\.github/workflows/reusable-sign-release-tarball\.yml@' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   --certificate-github-workflow-repository mechubsec/rustunifimcp \
-  --certificate-github-workflow-ref refs/tags/v0.6.5 \
-  rustunifimcp_0.6.5_amd64.tar.gz
+  --certificate-github-workflow-ref refs/tags/v0.10.1 \
+  rustunifimcp_0.10.1_amd64.tar.gz
 ```
 
 The identity is `mechubsec/mecmcp`'s reusable workflow because that is what signs
@@ -72,12 +72,12 @@ commit): take the binary from the image, which CI builds against the right
 glibc, then assemble the package with step 2.
 
 ```bash
-docker create --name ux ghcr.io/mechubsec/rustunifimcp:0.6.5
+docker create --name ux ghcr.io/mechubsec/rustunifimcp:0.10.1
 docker cp ux:/usr/local/bin/rustunifimcp ./rustunifimcp
 docker rm ux
 ```
 
-No docker? `skopeo copy docker://ghcr.io/mechubsec/rustunifimcp:0.6.5 dir:/tmp/img`
+No docker? `skopeo copy docker://ghcr.io/mechubsec/rustunifimcp:0.10.1 dir:/tmp/img`
 then find the layer containing `usr/local/bin/rustunifimcp` and untar it.
 
 ## 2. Assemble the install package
@@ -96,7 +96,7 @@ UNIFIMCP_PACKAGE_SKIP_BUILD=1 ./scripts/package-lxc.sh
 ```
 
 The tarball lands in `dist/rustunifimcp_<version>_<arch>.tar.gz` (this tree
-produces `dist/rustunifimcp_0.6.5_amd64.tar.gz`). Its layout, under a single
+produces `dist/rustunifimcp_0.10.1_amd64.tar.gz`). Its layout, under a single
 top-level directory `rustunifimcp_<version>_<arch>/`:
 
 ```
@@ -141,7 +141,7 @@ Push the downloaded tarball (step 1), or `dist/rustunifimcp_<version>_<arch>.tar
 if you built it in step 2:
 
 ```bash
-pct push 622 rustunifimcp_0.6.5_amd64.tar.gz /tmp/pkg.tar.gz
+pct push 622 rustunifimcp_0.10.1_amd64.tar.gz /tmp/pkg.tar.gz
 pct exec 622 -- bash -lc 'rm -rf /tmp/unifimcp-pkg && mkdir /tmp/unifimcp-pkg && cd /tmp/unifimcp-pkg && tar xzf /tmp/pkg.tar.gz && cd rustunifimcp_*_* && sh packaging/lxc/install.sh'
 ```
 
@@ -191,8 +191,13 @@ both learned the hard way:
 2. **Never restore an old backup unit wholesale either.** Units predating
    v0.4.0 have no `SystemCallErrorNumber`, so restoring one silently reverts
    the SIGSYS fix — the service still runs and looks healthy, and a denied
-   syscall kills it mid-request. Keep the newly installed v0.4.0 unit and put
+   syscall kills it mid-request. Keep the newly installed unit and put
    site configuration in a drop-in.
+
+The drop-in is also needed to start at all. In 0.10.1, `install.sh` writes two
+values after one `--allowed-host` (hostname and IP), and two after one
+`--allowed-origin`; the binary rejects that with `error: unrecognized
+subcommand`. The drop-in repeats the flag for each value instead.
 
 `install.sh` does **not** create the drop-in directory:
 
@@ -347,10 +352,10 @@ Take it from the verified tarball (step 1), check it against `BUILD-INFO`, then
 push it in, install and restart:
 
 ```bash
-tar xzf rustunifimcp_0.6.5_amd64.tar.gz
-grep binary_sha256 rustunifimcp_0.6.5_amd64/BUILD-INFO
-sha256sum rustunifimcp_0.6.5_amd64/rustunifimcp          # must match
-pct push 622 rustunifimcp_0.6.5_amd64/rustunifimcp /tmp/rustunifimcp --perms 0755
+tar xzf rustunifimcp_0.10.1_amd64.tar.gz
+grep binary_sha256 rustunifimcp_0.10.1_amd64/BUILD-INFO
+sha256sum rustunifimcp_0.10.1_amd64/rustunifimcp          # must match
+pct push 622 rustunifimcp_0.10.1_amd64/rustunifimcp /tmp/rustunifimcp --perms 0755
 pct exec 622 -- install -m 0755 /tmp/rustunifimcp /usr/local/bin/rustunifimcp
 pct exec 622 -- systemctl restart rustunifimcp
 ```
@@ -386,10 +391,8 @@ reverts the SIGSYS fix.
 
 ## Troubleshooting
 
-**`mode 0644 is group- or world-accessible (owner uid 999, this process uid 999); run: chmod 600 /etc/unifimcp/controllers.json`**
-A credential file is too permissive. The message names the file and the exact
-fix. It is checked per file, so fix them all at once (step 5) or you will meet
-this again for the next one.
+**`Fatal: credential file validation`** — a credential file has the wrong mode
+or owner. 0.10.1 does not name the file, so apply all of step 5 at once.
 
 **`failed to create file: /etc/systemd/system/rustunifimcp.service.d/override.conf: No such file or directory`**
 The drop-in directory does not exist yet. `install.sh` does not create it,

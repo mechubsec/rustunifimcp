@@ -51,11 +51,11 @@ pub struct UnifiCli {
     /// Allow direct-commit tools that mutate a device or client in one call
     /// with no change-set approval.
     ///
-    /// `unifi_device_action`'s `restart` and `unifi_client_action`'s `block`,
-    /// `unblock`, and `reconnect` act on the controller immediately -- there
-    /// is no change-set flow to route an operational command like "restart
-    /// this device" through. By default this server refuses those specific
-    /// actions rather than let a model decide a firewall action alone.
+    /// `unifi_device_action`'s `restart`, `adopt`, `upgrade`, and `port_action`,
+    /// and `unifi_client_action`'s `block`, `unblock`, and `reconnect` act on
+    /// the controller immediately -- there is no change-set flow to route an
+    /// operational command like "restart this device" through. By default this
+    /// server refuses those specific actions rather than let a model decide a firewall action alone.
     ///
     /// This applies identically over stdio and HTTP: stdio carries no caller
     /// context at all, so it is refused on exactly the same terms as an
