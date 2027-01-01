@@ -270,6 +270,12 @@ pub enum TokenCommand {
         /// it could before per-site scoping existed).
         #[arg(long, value_delimiter = ',')]
         sites: Option<Vec<String>>,
+        /// Limit writes to these `subject:action:object` rules, such as
+        /// `device:restart:00:00:5e:00:53:01` or `firewall_group:update:*`.
+        /// Repeatable or comma-separated. Grants no tool by itself. Omit to
+        /// leave writes unlimited by action and object.
+        #[arg(long, value_delimiter = ',')]
+        write: Option<Vec<String>>,
         /// Send SIGHUP to this pid after writing.
         #[arg(long)]
         server_pid: Option<i32>,
@@ -330,6 +336,13 @@ pub enum TokenCommand {
         /// unchanged.
         #[arg(long, value_delimiter = ',')]
         sites: Option<Vec<String>>,
+        /// Replacement write rules, as for `token add`. Omit to leave the
+        /// token's existing rules unchanged. Needs `--yes`.
+        #[arg(long, value_delimiter = ',', conflicts_with = "write_unrestricted")]
+        write: Option<Vec<String>>,
+        /// Remove the token's write rules. Needs `--yes`.
+        #[arg(long)]
+        write_unrestricted: bool,
         /// Send SIGHUP to this pid after writing.
         #[arg(long)]
         server_pid: Option<i32>,

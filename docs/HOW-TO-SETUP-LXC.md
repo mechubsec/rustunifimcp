@@ -348,6 +348,9 @@ pct shutdown 622  # shutdown, not stop — stop kills mid-write, shutdown flushe
 
 ## Upgrading
 
+Before a **downgrade**, read [Before you downgrade](reference.md#before-you-downgrade)
+if any token has write rules.
+
 When `packaging/` is unchanged since the installed release, swap only the binary.
 Take it from the verified tarball (step 1), check it against `BUILD-INFO`, then
 push it in, install and restart:
