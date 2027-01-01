@@ -1,6 +1,6 @@
 //! The MCP server handler.
 
-use crate::grant::UnifiGrant;
+use crate::grant::{UnifiGrant, WriteDenied};
 use mecmcp_auth::Grant as _;
 use mecmcp_changeset::{
     ApplyHandle, ChangeSetRecord, ChangeSetState, ChangesetCoordinator, PreviewRecord,
@@ -429,6 +429,57 @@ impl UnifiServer {
             "site-scoped write authorized"
         );
         Ok(site)
+    }
+
+    /// Refuse a write the caller's token rules do not cover, and audit it.
+    ///
+    /// `need` is `(subject, action, object)`. `None` marks a write no rule can
+    /// name yet, which any token with rules is refused.
+    ///
+    /// # Errors
+    /// Returns the boxed `CallToolResult` for [`UnifiError::WriteNotInScope`].
+    fn authorize_write_rule(
+        caller: Option<&mecmcp_auth::CallerCtx<UnifiGrant>>,
+        tool: &str,
+        need: Option<(&str, &str, &str)>,
+    ) -> Result<(), Box<CallToolResult>> {
+        let Some(caller) = caller else {
+            return Ok(());
+        };
+        let Some(grant) = caller.grant.as_ref().filter(|grant| grant.write.is_some()) else {
+            return Ok(());
+        };
+        let (limit, reason) = match need {
+            None => (
+                "action",
+                "this action: it is not available to a caller with write rules; \
+                 nothing was written"
+                    .to_owned(),
+            ),
+            Some((subject, action, object)) => match grant.check_write(subject, action, object) {
+                Ok(()) => return Ok(()),
+                Err(denied @ WriteDenied::Action) => (
+                    denied.limit(),
+                    format!("this action: no write rule for {subject}:{action}"),
+                ),
+                Err(denied @ WriteDenied::Object) => (
+                    denied.limit(),
+                    format!("this object: {subject}:{action} is not permitted on {object}"),
+                ),
+            },
+        };
+        tracing::warn!(
+            target: "audit",
+            event = "unifi_write_denied",
+            tool = %tool,
+            limit = %limit,
+            principal = %Self::principal(Some(caller)),
+            "write denied: not covered by caller's write rules"
+        );
+        Err(Box::new(tool_error(UnifiError::WriteNotInScope {
+            token: caller.token_name.clone(),
+            reason,
+        })))
     }
 
     /// Enforce the direct-commit gate for an operational action that mutates
@@ -1058,6 +1109,12 @@ impl UnifiServer {
             return tool_error(error);
         }
 
+        if let Err(result) =
+            Self::authorize_write_rule(caller.as_ref(), "unifi_add_controller", None)
+        {
+            return *result;
+        }
+
         match admin::unifi_add_controller("", "", "", None, None).await {
             Ok(json) => json_tool_result(json),
             Err(error) => tool_error(error),
@@ -1121,6 +1178,14 @@ impl UnifiServer {
             ops::DeviceAction::Locate => "locate",
             _ => "unknown",
         };
+        if let Err(result) = Self::authorize_write_rule(
+            caller.as_ref(),
+            "unifi_device_action",
+            Some(("device", action_name, &args.device)),
+        ) {
+            return *result;
+        }
+
         let mut gate_scope = if args.action.requires_direct_commit() {
             match self.gate_direct_commit(
                 caller.as_ref(),
@@ -1211,6 +1276,14 @@ impl UnifiServer {
             ops::ClientAction::Reconnect => "reconnect",
             _ => "unknown",
         };
+        if let Err(result) = Self::authorize_write_rule(
+            caller.as_ref(),
+            "unifi_client_action",
+            Some(("client", action_name, &args.client)),
+        ) {
+            return *result;
+        }
+
         let mut gate_scope = if args.action.requires_direct_commit() {
             match self.gate_direct_commit(
                 caller.as_ref(),
@@ -1270,6 +1343,17 @@ impl UnifiServer {
             &client,
             args.site.as_deref(),
         ) {
+            return *result;
+        }
+
+        // `list` only reads, so it needs no rule.
+        if args.action != ops::BackupAction::List
+            && let Err(result) = Self::authorize_write_rule(
+                caller.as_ref(),
+                "unifi_backup_action",
+                Some(("backup", "trigger", "*")),
+            )
+        {
             return *result;
         }
 
@@ -1575,6 +1659,13 @@ impl UnifiServer {
             &client,
             None,
         ) {
+            return *result;
+        }
+
+        // Change sets have no per-rule check yet, so a token with rules is
+        // refused outright rather than left unlimited here.
+        if let Err(result) = Self::authorize_write_rule(caller.as_ref(), "unifi_stage_change", None)
+        {
             return *result;
         }
 
@@ -2143,6 +2234,14 @@ impl UnifiServer {
             &client,
             None,
         ) {
+            return *result;
+        }
+
+        // Change sets have no per-rule check yet, so a token with rules is
+        // refused outright rather than left unlimited here.
+        if let Err(result) =
+            Self::authorize_write_rule(caller.as_ref(), "unifi_apply_change_set", None)
+        {
             return *result;
         }
 
@@ -2717,6 +2816,7 @@ mod tests {
         let caller = caller_with_site_grant(Some(UnifiGrant {
             sites: mecmcp_auth::ScopeSet::Allowlist(vec!["site-a".to_owned()]),
             self_approval: false,
+            write: None,
         }));
         assert!(UnifiServer::authorize_site(Some(&caller), "site-b").is_err());
     }
@@ -2727,6 +2827,7 @@ mod tests {
         let caller = caller_with_site_grant(Some(UnifiGrant {
             sites: mecmcp_auth::ScopeSet::Allowlist(vec!["site-a".to_owned(), "site-b".to_owned()]),
             self_approval: false,
+            write: None,
         }));
         assert!(UnifiServer::authorize_site(Some(&caller), "site-a").is_ok());
         assert!(UnifiServer::authorize_site(Some(&caller), "site-b").is_ok());
@@ -2756,6 +2857,7 @@ mod tests {
         let caller = caller_with_site_grant(Some(UnifiGrant {
             sites: mecmcp_auth::ScopeSet::Wildcard,
             self_approval: false,
+            write: None,
         }));
         assert!(UnifiServer::authorize_site(Some(&caller), "site-a").is_ok());
         assert!(UnifiServer::authorize_site(Some(&caller), "site-z").is_ok());

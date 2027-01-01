@@ -136,6 +136,18 @@ pub enum UnifiError {
         /// The site the call targeted.
         site: String,
     },
+
+    /// The caller's write rules do not cover this action or object.
+    ///
+    /// Says "caller", not "token", for the redaction reason given on
+    /// [`Self::SiteNotInScope`].
+    #[error("caller '{token}' is not allowed {reason}")]
+    WriteNotInScope {
+        /// Non-secret token name.
+        token: String,
+        /// Which limit was hit, and what would have been needed.
+        reason: String,
+    },
 }
 
 impl From<mecmcp_http::HttpError> for UnifiError {

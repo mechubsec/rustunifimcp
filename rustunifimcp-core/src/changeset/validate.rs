@@ -54,7 +54,7 @@ use super::preimage::{Preimage, StagedMutation};
 ///   predefined -- an edit no caller is expected to make -- it would refuse
 ///   the read-edit-restage loop for every `firewall_policy` update, since the
 ///   body would always carry a field the allowlist no longer names.
-pub(crate) fn writable_fields(kind: ResourceKind) -> Option<&'static [&'static str]> {
+pub fn writable_fields(kind: ResourceKind) -> Option<&'static [&'static str]> {
     match kind {
         ResourceKind::Station | ResourceKind::Device => None,
         ResourceKind::Network => Some(&[

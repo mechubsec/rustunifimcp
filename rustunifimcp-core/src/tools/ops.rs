@@ -194,7 +194,7 @@ fn validate_site(site: &Option<String>) -> Result<(), crate::error::UnifiError> 
 ///
 /// Returns [`crate::error::UnifiError::Malformed`] if `mac` is not six
 /// colon-separated two-digit hex octets.
-fn validate_mac(mac: &str) -> Result<(), crate::error::UnifiError> {
+pub fn validate_mac(mac: &str) -> Result<(), crate::error::UnifiError> {
     let octets: Vec<&str> = mac.split(':').collect();
     let is_valid = octets.len() == 6
         && octets
