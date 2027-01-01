@@ -85,8 +85,24 @@ fn token_startup_warnings<'a>(
     known_tools: &[&str],
 ) -> Vec<String> {
     let (stage, approve) = TWO_PERSON_CONTROL_TOOLS;
+    /// Tools whose writes `--write` rules can limit.
+    const RULE_LIMITED: &[&str] = &[
+        "unifi_device_action",
+        "unifi_client_action",
+        "unifi_backup_action",
+        "unifi_stage_change",
+        "unifi_apply_change_set",
+    ];
     let mut warnings = Vec::new();
+    let mut unlimited = Vec::new();
     for (name, tools, grant) in tokens {
+        if RULE_LIMITED
+            .iter()
+            .any(|tool| tools.allows_tool(tool, WRITE_TOOLS))
+            && grant.is_none_or(|grant| grant.write.is_none())
+        {
+            unlimited.push(name);
+        }
         let combined =
             tools.allows_tool(stage, WRITE_TOOLS) && tools.allows_tool(approve, WRITE_TOOLS);
         if combined && !grant.is_some_and(|grant| grant.self_approval) {
@@ -117,6 +133,13 @@ fn token_startup_warnings<'a>(
                 unknown.join(", ")
             ));
         }
+    }
+    if !unlimited.is_empty() {
+        warnings.push(format!(
+            "tokens with write tools and no write rules, so not limited by action or object: \
+             {}; `token set-scope --write <rule> --yes` limits one",
+            unlimited.join(", ")
+        ));
     }
     warnings
 }
@@ -182,6 +205,10 @@ fn existing_grant(tokens_file: &Path, name: &str) -> Result<Option<UnifiGrant>> 
 /// existing grant (`TokenStoreFile::set_scopes` keeps a `None` grant as "no
 /// change", never as "clear").
 ///
+/// `--write` and `--write-unrestricted` change only the rules: on `set-scope`
+/// the token's sites carry over, and `--sites` keeps its rules. `--write` on
+/// `add` without `--sites` stores a `Wildcard` site grant.
+///
 /// `--allow-self-approval` is persisted in the grant (`self_approval`). On
 /// `add` without `--sites` that is a `Wildcard` grant, which authorizes exactly
 /// what a grantless entry does. On `set-scope` the token's current sites are
@@ -205,16 +232,18 @@ fn token_command_to_action(command: TokenCommand) -> Result<(TokenAction, Option
             oidc_subject,
             allow_self_approval,
             sites,
+            write,
             server_pid,
         } => {
             let mut grant = sites.map(parse_sites).transpose()?;
-            if allow_self_approval {
+            if allow_self_approval || write.is_some() {
                 let recorded = grant.get_or_insert(UnifiGrant {
                     sites: ScopeSet::Wildcard,
                     self_approval: false,
                     write: None,
                 });
-                recorded.self_approval = true;
+                recorded.self_approval = allow_self_approval;
+                recorded.write = write;
             }
             Ok((
                 TokenAction::Add {
@@ -268,10 +297,12 @@ fn token_command_to_action(command: TokenCommand) -> Result<(TokenAction, Option
             yes,
             allow_self_approval,
             sites,
+            write,
+            write_unrestricted,
             server_pid,
         } => {
             let mut grant = sites.map(parse_sites).transpose()?;
-            if grant.is_some() || allow_self_approval {
+            if grant.is_some() || allow_self_approval || write.is_some() || write_unrestricted {
                 let existing = existing_grant(&tokens_file, &name)?;
                 let mut recorded = grant.or_else(|| existing.clone()).unwrap_or(UnifiGrant {
                     sites: ScopeSet::Wildcard,
@@ -279,7 +310,11 @@ fn token_command_to_action(command: TokenCommand) -> Result<(TokenAction, Option
                     write: None,
                 });
                 // Replacing the grant must not drop the write rules.
-                recorded.write = existing.and_then(|existing| existing.write);
+                recorded.write = if write_unrestricted {
+                    None
+                } else {
+                    write.or_else(|| existing.and_then(|existing| existing.write))
+                };
                 recorded.self_approval |= allow_self_approval;
                 grant = Some(recorded);
             }
@@ -1544,9 +1579,32 @@ mod tests {
         let grant = UnifiGrant {
             sites: ScopeSet::Wildcard,
             self_approval: opted_in,
-            write: None,
+            write: Some(vec!["firewall_group:update:*".to_owned()]),
         };
         token_startup_warnings([("t", tools, Some(&grant))], lab_mode, KNOWN)
+    }
+
+    #[test]
+    fn write_tokens_without_rules_are_named_in_one_warning() {
+        let writer = ScopeSet::Allowlist(vec!["unifi_device_action".to_owned()]);
+        let reader = ScopeSet::Wildcard;
+        let limited = UnifiGrant {
+            sites: ScopeSet::Wildcard,
+            self_approval: false,
+            write: Some(vec!["device:locate:*".to_owned()]),
+        };
+        let warnings = token_startup_warnings(
+            [
+                ("a", &writer, None),
+                ("b", &writer, None),
+                ("limited", &writer, Some(&limited)),
+                ("reader", &reader, None),
+            ],
+            false,
+            &["unifi_device_action"],
+        );
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("object: a, b;"), "{warnings:?}");
     }
 
     #[test]
@@ -1560,7 +1618,7 @@ mod tests {
     fn grantless_combined_token_is_treated_as_unrecorded() {
         let tools = both_scopes();
         let warnings = token_startup_warnings([("t", &tools, None)], true, KNOWN);
-        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert_eq!(warnings.len(), 2, "{warnings:?}");
     }
 
     #[test]
@@ -1630,6 +1688,7 @@ mod tests {
             oidc_subject: None,
             allow_self_approval: false,
             sites: None,
+            write: None,
             server_pid: None,
         };
 
@@ -1670,6 +1729,7 @@ mod tests {
             oidc_subject: None,
             allow_self_approval: false,
             sites: Some(vec!["site-a".to_string(), "site-b".to_string()]),
+            write: None,
             server_pid: None,
         };
 
@@ -1700,6 +1760,7 @@ mod tests {
             oidc_subject: None,
             allow_self_approval: false,
             sites: Some(vec!["*".to_string()]),
+            write: None,
             server_pid: None,
         };
 
@@ -1727,6 +1788,7 @@ mod tests {
             oidc_subject: None,
             allow_self_approval: false,
             sites: Some(vec!["*".to_string(), "site-a".to_string()]),
+            write: None,
             server_pid: None,
         };
 
@@ -1883,6 +1945,8 @@ mod tests {
             yes: false,
             allow_self_approval: false,
             sites: None,
+            write: None,
+            write_unrestricted: false,
             server_pid: None,
         };
 
@@ -1909,6 +1973,8 @@ mod tests {
             yes: true,
             allow_self_approval: false,
             sites: Some(vec!["site-a".to_string()]),
+            write: None,
+            write_unrestricted: false,
             server_pid: None,
         };
 

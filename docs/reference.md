@@ -39,6 +39,45 @@ Only a token minted with `--actor-type human` can approve; agent tokens and stdi
 
 `token add --sites` (and `token set-scope --sites`) limits the sites a token may write to. `unifi_device_action`, `unifi_client_action` and `unifi_backup_action` check the site named in the call. A change set always writes to the controller's `site` from `controllers.json`, so `unifi_stage_change` and `unifi_apply_change_set` check that one. A token without `--sites` is not limited, and reads are not limited by site.
 
+## Write rules
+
+`--sites` says where a token may write. `--write` says what it may do there, as `subject:action:object` rules:
+
+```
+rustunifimcp token add ... --tools unifi_device_action --sites default \
+  --write device:restart:00:00:5e:00:53:01
+```
+
+| Subject | Actions | Object |
+|---|---|---|
+| `device` | `restart`, `locate`, `adopt`, `upgrade`, `port_action` | MAC |
+| `client` | `block`, `unblock`, `reconnect` | MAC |
+| `backup` | `trigger`, `restore` | `*` for `trigger`; backup id for `restore` |
+| a writable resource kind, such as `network`, `wlan` or `firewall_group` | `create`, `update`, `delete` | id; `create` takes only `*` |
+| `firewall_policy` | `reorder` | `<source_zone_id>/<destination_zone_id>` |
+
+The object is always written out, and `*` means any. MACs match without case; ids match exactly. A backup `restore` rule is accepted, but applying a restore is not implemented.
+
+- A rule grants no tool. The tool, controller and site scopes must allow the call as well.
+- A token without rules is not limited by action or object. The server names such tokens that hold a write tool in a warning at startup.
+- `--write` is repeatable or comma-separated. Without `--sites` it stores `--sites '*'`.
+- `token set-scope --write` replaces the whole rule list and keeps the sites; `--sites` keeps the rules. `--write-unrestricted` removes the rules. All of these need `--yes`. Add `--server-pid` or send SIGHUP so the server reloads.
+- `unifi_stage_change` checks the whole plan, and `unifi_apply_change_set` checks it again against the applying token. One uncovered change refuses the plan and nothing is written. `backup` `list`, and approving a change set, need no rule. A token with rules cannot call `unifi_add_controller`.
+- A rollback after a failed apply needs no further rules.
+
+Rules bound the call, not its effect. Editing a firewall group changes every policy that uses it, changing a network's zone or a zone's networks changes which policies apply, and `port_action` on a switch can cut power to a device the token does not name. An `update` rule allows every writable field. Reads, stdio callers and `--allow-no-auth` are not limited by rules.
+
+### Before you downgrade
+
+Releases up to 0.10.1 reject the **whole** token file if any token has write rules: the server does not start, and `token` commands, including `revoke`, fail. A running older server that is sent SIGHUP keeps its previous tokens, so a revocation in that file does not take effect.
+
+Before you install an older binary, do one of these with the **new** one:
+
+1. Revoke each limited token: `rustunifimcp token revoke --tokens-file <file> --name <name>`.
+2. Remove its rules: `rustunifimcp token set-scope --tokens-file <file> --name <name> --write-unrestricted --yes`. This widens the token.
+
+Or restore a copy of `tokens.json` taken before the upgrade. That also brings back any token revoked since, so revoke those again.
+
 ## Private UniFi APIs
 
 The supported Integration API is much narrower than what a controller can do, so the server also uses the private `/api/s/` and `/v2/api/` routes. Each controller must opt in with `allow_private_api` in `controllers.json`; this is not a token scope.

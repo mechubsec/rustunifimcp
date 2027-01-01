@@ -398,11 +398,20 @@ fn token_set_scope_sites_keeps_the_write_rules() {
     ]);
     assert!(minted.status.success(), "{}", stderr_of(&minted));
 
-    // No `--write` flag yet, so the rule goes in by hand.
-    let raw = std::fs::read_to_string(tokens.path()).expect("read tokens file");
-    let mut file: serde_json::Value = serde_json::from_str(&raw).expect("json");
-    file["tokens"][0]["grant"]["write"] = serde_json::json!(["device:restart:*"]);
-    std::fs::write(tokens.path(), file.to_string()).expect("write tokens file");
+    let limited = run(&[
+        "token",
+        "set-scope",
+        "--tokens-file",
+        path,
+        "--name",
+        "op",
+        "--write",
+        "device:restart:*",
+        "--yes",
+    ]);
+    assert!(limited.status.success(), "{}", stderr_of(&limited));
+    let grant = &stored_entry(tokens.path(), "op")["grant"];
+    assert_eq!(grant["sites"], serde_json::json!(["site-a"]));
 
     let updated = run(&[
         "token",
@@ -420,6 +429,80 @@ fn token_set_scope_sites_keeps_the_write_rules() {
     let grant = &stored_entry(tokens.path(), "op")["grant"];
     assert_eq!(grant["sites"], serde_json::json!(["site-b"]));
     assert_eq!(grant["write"], serde_json::json!(["device:restart:*"]));
+}
+
+/// `--write` is repeatable or comma-separated, stores every site when `--sites`
+/// is omitted, needs `--yes` to change, and `--write-unrestricted` removes it.
+#[test]
+fn token_write_rules_are_added_replaced_and_removed() {
+    let tokens = tokens_file();
+    let path = tokens.path().to_str().expect("utf-8 path");
+    let mac_rule = "device:restart:00:00:5e:00:53:01";
+    let minted = run(&[
+        "token",
+        "add",
+        "--tokens-file",
+        path,
+        "--name",
+        "op",
+        "--devices",
+        "*",
+        "--tools",
+        "unifi_device_action",
+        "--write",
+        mac_rule,
+        "--write",
+        "client:block:*,backup:trigger:*",
+    ]);
+    assert!(minted.status.success(), "{}", stderr_of(&minted));
+    let grant = stored_entry(tokens.path(), "op")["grant"].clone();
+    assert_eq!(
+        grant,
+        serde_json::json!({
+            "sites": ["*"],
+            "write": [mac_rule, "client:block:*", "backup:trigger:*"],
+        })
+    );
+
+    let set_scope = |extra: &[&str]| {
+        let mut args = vec!["token", "set-scope", "--tokens-file", path, "--name", "op"];
+        args.extend_from_slice(extra);
+        run(&args)
+    };
+    for refused in [
+        &["--write", "device:locate:*"][..],
+        &["--write-unrestricted"][..],
+        &["--write", "device:reboot:*", "--yes"][..],
+        &["--write", "", "--yes"][..],
+        &[
+            "--write",
+            "device:locate:*",
+            "--write-unrestricted",
+            "--yes",
+        ][..],
+    ] {
+        let output = set_scope(refused);
+        assert!(!output.status.success(), "{refused:?}");
+        assert_eq!(
+            stored_entry(tokens.path(), "op")["grant"],
+            grant,
+            "{refused:?}"
+        );
+    }
+
+    let replaced = set_scope(&["--write", "device:locate:*", "--yes"]);
+    assert!(replaced.status.success(), "{}", stderr_of(&replaced));
+    assert_eq!(
+        stored_entry(tokens.path(), "op")["grant"]["write"],
+        serde_json::json!(["device:locate:*"])
+    );
+
+    let removed = set_scope(&["--write-unrestricted", "--yes"]);
+    assert!(removed.status.success(), "{}", stderr_of(&removed));
+    assert_eq!(
+        stored_entry(tokens.path(), "op")["grant"],
+        serde_json::json!({"sites": ["*"]})
+    );
 }
 
 /// The refusal tells a lab-mode operator how to opt in.

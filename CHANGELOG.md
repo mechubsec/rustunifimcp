@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Write rules narrow a token to named actions and objects, such as restarting one access point or
+  updating one firewall group: `token add --write`, and `token set-scope --write` or
+  `--write-unrestricted` (#231). See [Write rules](docs/reference.md#write-rules). Tokens without
+  rules work as before, and the server names those that hold a write tool in a startup warning.
+  **Before downgrading, revoke limited tokens or remove their rules: 0.10.1 and earlier reject the
+  whole token file if one token has them.**
+
 ### Security
 
 - A token's `--sites` grant now applies to change sets. `unifi_stage_change` and
