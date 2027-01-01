@@ -197,7 +197,8 @@ both learned the hard way:
 The drop-in is also needed to start at all. In 0.10.1, `install.sh` writes two
 values after one `--allowed-host` (hostname and IP), and two after one
 `--allowed-origin`; the binary rejects that with `error: unrecognized
-subcommand`. The drop-in repeats the flag for each value instead.
+subcommand`. The drop-in repeats the flag for each value instead. Releases after
+0.10.1 render the flag once per value.
 
 `install.sh` does **not** create the drop-in directory:
 

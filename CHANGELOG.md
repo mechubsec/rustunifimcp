@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   grant names it. **A site-limited token whose list leaves out that site can no longer stage or
   apply.** Tokens with no site grant, or with `--sites '*'`, are unaffected.
 
+### Fixed
+
+- A fresh LXC install now starts: `install.sh` repeats `--allowed-host` and `--allowed-origin` for
+  each value instead of writing two values after one flag (#239).
+
 ## [0.10.1] - 2026-12-26
 
 ### Security
