@@ -35,6 +35,10 @@ UniFi has no candidate configuration and no commit. The server captures the curr
 
 Only a token minted with `--actor-type human` can approve; agent tokens and stdio callers are refused. `actor_type` is what the person minting the token claims, so a `human` token handed to an agent defeats the check. A change set expires 300 seconds after staging (`--approval-timeout-secs`). With `--lab-mode`, staging approves it as a recorded waiver.
 
+## Site grants
+
+`token add --sites` (and `token set-scope --sites`) limits the sites a token may write to. `unifi_device_action`, `unifi_client_action` and `unifi_backup_action` check the site named in the call. A change set always writes to the controller's `site` from `controllers.json`, so `unifi_stage_change` and `unifi_apply_change_set` check that one. A token without `--sites` is not limited, and reads are not limited by site.
+
 ## Private UniFi APIs
 
 The supported Integration API is much narrower than what a controller can do, so the server also uses the private `/api/s/` and `/v2/api/` routes. Each controller must opt in with `allow_private_api` in `controllers.json`; this is not a token scope.

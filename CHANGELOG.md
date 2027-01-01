@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- A token's `--sites` grant now applies to change sets. `unifi_stage_change` and
+  `unifi_apply_change_set` write to the controller's configured site, and did not check that the
+  grant names it. **A site-limited token whose list leaves out that site can no longer stage or
+  apply.** Tokens with no site grant, or with `--sites '*'`, are unaffected.
+
 ### Fixed
 
 - A fresh LXC install now starts: `install.sh` repeats `--allowed-host` and `--allowed-origin` for

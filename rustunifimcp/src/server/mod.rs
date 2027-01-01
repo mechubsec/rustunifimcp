@@ -1566,6 +1566,18 @@ impl UnifiServer {
             Err(result) => return *result,
         };
 
+        // A change set always writes to the controller's configured site.
+        // Checked before the pre-image is read.
+        if let Err(result) = Self::authorize_write_site(
+            caller.as_ref(),
+            "unifi_stage_change",
+            &args.controller,
+            &client,
+            None,
+        ) {
+            return *result;
+        }
+
         let mut mutations = Vec::new();
 
         for spec in args.mutations {
@@ -2121,6 +2133,18 @@ impl UnifiServer {
             Ok(client) => client,
             Err(result) => return *result,
         };
+
+        // The applying caller's grant, checked before the claim so that a
+        // refusal does not spend the approval.
+        if let Err(result) = Self::authorize_write_site(
+            caller.as_ref(),
+            "unifi_apply_change_set",
+            &args.controller,
+            &client,
+            None,
+        ) {
+            return *result;
+        }
 
         // Claim first, and only then read the plan. The claim is the single
         // legal route from `Approved` to `Applying`, and it does the check and

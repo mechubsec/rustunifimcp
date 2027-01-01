@@ -66,6 +66,16 @@ fn registry_with_unreachable_controller() -> Arc<ControllerRegistry> {
 /// straight to the token store file (not through the CLI, which is covered
 /// elsewhere).
 fn mint_token(path: &std::path::Path, name: &str, sites: Option<Vec<String>>) -> String {
+    mint_token_for(path, name, sites, &["unifi_device_action"])
+}
+
+/// [`mint_token`] with a chosen tool scope.
+fn mint_token_for(
+    path: &std::path::Path,
+    name: &str,
+    sites: Option<Vec<String>>,
+    tools: &[&str],
+) -> String {
     let known = KnownNames {
         devices: None,
         tools: TOOL_NAMES,
@@ -78,7 +88,7 @@ fn mint_token(path: &std::path::Path, name: &str, sites: Option<Vec<String>>) ->
         path,
         name,
         ScopeSet::Wildcard,
-        ScopeSet::Allowlist(vec!["unifi_device_action".to_owned()]),
+        ScopeSet::Allowlist(tools.iter().map(|tool| (*tool).to_owned()).collect()),
         None,
         grant,
         None,
@@ -95,20 +105,29 @@ fn mint_token(path: &std::path::Path, name: &str, sites: Option<Vec<String>>) ->
 async fn start_server(
     token_store: Arc<TokenStoreFile<UnifiGrant>>,
 ) -> (String, CancellationToken, tokio::task::JoinHandle<()>) {
+    start_server_in(token_store, false).await
+}
+
+/// [`start_server`] with lab mode chosen, so a staged set can reach apply
+/// without a second principal.
+async fn start_server_in(
+    token_store: Arc<TokenStoreFile<UnifiGrant>>,
+    lab_mode: bool,
+) -> (String, CancellationToken, tokio::task::JoinHandle<()>) {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
     let registry = registry_with_unreachable_controller();
     let coordinator = rustunifimcp::changeset_state::build_coordinator(
         None,
         Duration::from_secs(300),
-        false,
+        lab_mode,
         None,
         None,
     )
     .expect("coordinator");
     let handler = UnifiServer::new(
         registry,
-        false,
+        lab_mode,
         coordinator,
         None,
         mecmcp_audit::DirectCommitPolicy::new(false),
@@ -291,6 +310,142 @@ async fn a_token_with_no_site_grant_is_unrestricted_by_site() {
     assert!(
         !text.is_empty(),
         "the call must still get a real answer: {result}"
+    );
+
+    shutdown.cancel();
+    task.abort();
+}
+
+/// Call one tool and return its result text, with whether it was an error.
+async fn call_tool(
+    base_url: &str,
+    bearer: &str,
+    tool: &'static str,
+    arguments: serde_json::Value,
+) -> (bool, String) {
+    let (base_url, bearer) = (base_url.to_owned(), bearer.to_owned());
+    tokio::task::spawn_blocking(move || {
+        let client = || {
+            McpClient::new(base_url.clone())
+                .expect("client")
+                .with_bearer(bearer.clone())
+        };
+        let session_id = client().initialize().expect("initialize");
+        let result = client()
+            .tools_call(&session_id, tool, arguments)
+            .expect("tools/call");
+        (
+            result["isError"].as_bool().unwrap_or(false),
+            result["content"][0]["text"]
+                .as_str()
+                .expect("text content")
+                .to_owned(),
+        )
+    })
+    .await
+    .expect("blocking task")
+}
+
+const CHANGE_SET_TOOLS: &[&str] = &[
+    "unifi_create_change_set",
+    "unifi_stage_change",
+    "unifi_apply_change_set",
+    "unifi_get_change_set",
+];
+
+/// A firewall-group create needs no pre-image, so it stages without ever
+/// reaching the (unreachable) controller.
+async fn create_and_stage(base_url: &str, bearer: &str) -> (String, bool, String) {
+    let (failed, text) = call_tool(
+        base_url,
+        bearer,
+        "unifi_create_change_set",
+        serde_json::json!({"controller": "home", "description": "site scope"}),
+    )
+    .await;
+    assert!(!failed, "create: {text}");
+    let value = serde_json::from_str::<serde_json::Value>(&text).expect("json");
+    let id = value["change_set_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no change_set_id in {text}"))
+        .to_owned();
+    let (failed, text) = call_tool(
+        base_url,
+        bearer,
+        "unifi_stage_change",
+        serde_json::json!({
+            "controller": "home",
+            "change_set_id": id,
+            "mutations": [{
+                "operation": "create",
+                "kind": "firewall_group",
+                "body": {"name": "g", "group_type": "address-group", "group_members": ["192.0.2.1"]},
+            }],
+        }),
+    )
+    .await;
+    (id, failed, text)
+}
+
+/// Change sets write to the controller's configured site, `default`, so a
+/// token whose grant does not name it cannot stage or apply one.
+#[tokio::test]
+async fn change_sets_are_held_to_the_site_grant_at_stage_and_apply() {
+    let tokens_dir = tempfile::tempdir().expect("tempdir");
+    let tokens_path = tokens_dir.path().join("tokens.json");
+    let allowed = mint_token_for(
+        &tokens_path,
+        "default-writer",
+        Some(vec!["default".to_owned()]),
+        CHANGE_SET_TOOLS,
+    );
+    let refused = mint_token_for(
+        &tokens_path,
+        "site-a-writer",
+        Some(vec!["site-a".to_owned()]),
+        CHANGE_SET_TOOLS,
+    );
+    let store = Arc::new(TokenStoreFile::<UnifiGrant>::load(&tokens_path).expect("load store"));
+    let (base_url, shutdown, task) = start_server_in(store, true).await;
+
+    let (_, failed, text) = create_and_stage(&base_url, &refused).await;
+    assert!(
+        failed && text.contains("not authorized to write to site") && text.contains("default"),
+        "stage must be refused by the site grant, got: {text}"
+    );
+
+    let (id, failed, text) = create_and_stage(&base_url, &allowed).await;
+    assert!(!failed, "a granted token must still stage: {text}");
+
+    let arguments = serde_json::json!({"controller": "home", "change_set_id": id});
+    let (failed, text) = call_tool(
+        &base_url,
+        &refused,
+        "unifi_apply_change_set",
+        arguments.clone(),
+    )
+    .await;
+    assert!(
+        failed && text.contains("not authorized to write to site"),
+        "apply must be refused by the site grant, got: {text}"
+    );
+
+    let (_, text) = call_tool(
+        &base_url,
+        &allowed,
+        "unifi_get_change_set",
+        arguments.clone(),
+    )
+    .await;
+    assert!(
+        text.contains("approved"),
+        "a refused apply must not spend the approval: {text}"
+    );
+
+    let (_, text) = call_tool(&base_url, &allowed, "unifi_apply_change_set", arguments).await;
+    assert!(
+        !text.contains("not authorized to write to site") && text.contains("\"state\""),
+        "a granted token must still reach apply: {text}"
     );
 
     shutdown.cancel();
