@@ -23,5 +23,5 @@ must_survive_override = ["--controllers-file", "--tokens-file", "--state-file", 
 
 [placeholders]
 UNIFIMCP_BIND_HOST = "0.0.0.0"
-UNIFIMCP_ALLOWED_HOST = "unifimcp.example.lan 192.0.2.10"
+UNIFIMCP_ALLOWED_HOST = "unifimcp.example.lan --allowed-host 192.0.2.10"
 UNIFIMCP_ALLOWED_ORIGIN = "https://unifimcp.example.lan"

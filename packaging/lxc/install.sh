@@ -273,9 +273,10 @@ if [ -f packaging/systemd/rustunifimcp.service ]; then
     # Substitute placeholders in the unit file.
     # Bind to 0.0.0.0 so clients on other hosts can reach the server, and
     # allowlist both the FQDN and IP so clients dialing either are accepted.
+    # Each flag takes one value, so the second value repeats the flag.
     sed -e "s|@UNIFIMCP_BIND_HOST@|0.0.0.0|g" \
-        -e "s|@UNIFIMCP_ALLOWED_HOST@|$unifimcp_hostname $unifimcp_ip|g" \
-        -e "s|@UNIFIMCP_ALLOWED_ORIGIN@|https://$unifimcp_hostname https://$unifimcp_ip|g" \
+        -e "s|@UNIFIMCP_ALLOWED_HOST@|$unifimcp_hostname --allowed-host $unifimcp_ip|g" \
+        -e "s|@UNIFIMCP_ALLOWED_ORIGIN@|https://$unifimcp_hostname --allowed-origin https://$unifimcp_ip|g" \
         packaging/systemd/rustunifimcp.service > /etc/systemd/system/rustunifimcp.service
 
     chmod 0644 /etc/systemd/system/rustunifimcp.service
