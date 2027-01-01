@@ -4,7 +4,9 @@
 //! operational write tools (`unifi_device_action`, `unifi_client_action`,
 //! `unifi_backup_action`) already accept a
 //! caller-supplied `site`, defaulting to the controller's configured site
-//! when omitted. Before this grant existed there was no way to restrict a
+//! when omitted. `unifi_stage_change` and `unifi_apply_change_set` take no
+//! `site`: they write to the controller's configured site, and are held to the
+//! grant for that site. Before this grant existed there was no way to restrict a
 //! token to a subset of a multi-site deployment's sites: any token holding
 //! write-tool scope for a controller could write to any site on it.
 //!
