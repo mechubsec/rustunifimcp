@@ -431,18 +431,25 @@ impl UnifiServer {
         Ok(site)
     }
 
-    /// Refuse a write the caller's token rules do not cover, and audit it.
+    /// Whether the caller's token carries write rules.
+    fn has_write_rules(caller: Option<&mecmcp_auth::CallerCtx<UnifiGrant>>) -> bool {
+        caller
+            .and_then(|caller| caller.grant.as_ref())
+            .is_some_and(|grant| grant.write.is_some())
+    }
+
+    /// Check a write against the caller's token rules, and audit a refusal.
     ///
     /// `need` is `(subject, action, object)`. `None` marks a write no rule can
-    /// name yet, which any token with rules is refused.
+    /// name, which any token with rules is refused.
     ///
     /// # Errors
-    /// Returns the boxed `CallToolResult` for [`UnifiError::WriteNotInScope`].
-    fn authorize_write_rule(
+    /// Returns [`UnifiError::WriteNotInScope`].
+    fn check_write_rule(
         caller: Option<&mecmcp_auth::CallerCtx<UnifiGrant>>,
         tool: &str,
         need: Option<(&str, &str, &str)>,
-    ) -> Result<(), Box<CallToolResult>> {
+    ) -> Result<(), UnifiError> {
         let Some(caller) = caller else {
             return Ok(());
         };
@@ -476,10 +483,59 @@ impl UnifiServer {
             principal = %Self::principal(Some(caller)),
             "write denied: not covered by caller's write rules"
         );
-        Err(Box::new(tool_error(UnifiError::WriteNotInScope {
+        Err(UnifiError::WriteNotInScope {
             token: caller.token_name.clone(),
             reason,
-        })))
+        })
+    }
+
+    /// [`check_write_rule`](Self::check_write_rule) for a single-write tool.
+    ///
+    /// # Errors
+    /// Returns the boxed `CallToolResult` for the refusal.
+    fn authorize_write_rule(
+        caller: Option<&mecmcp_auth::CallerCtx<UnifiGrant>>,
+        tool: &str,
+        need: Option<(&str, &str, &str)>,
+    ) -> Result<(), Box<CallToolResult>> {
+        Self::check_write_rule(caller, tool, need).map_err(|error| Box::new(tool_error(error)))
+    }
+
+    /// Check every mutation of a change-set plan; one refusal refuses the plan.
+    ///
+    /// # Errors
+    /// Returns the boxed `CallToolResult` naming the first refused mutation,
+    /// counted from 0.
+    fn authorize_write_plan(
+        caller: Option<&mecmcp_auth::CallerCtx<UnifiGrant>>,
+        tool: &str,
+        refusal: &str,
+        mutations: &[StagedMutation],
+    ) -> Result<(), Box<CallToolResult>> {
+        for (index, mutation) in mutations.iter().enumerate() {
+            let pair;
+            let need = match mutation {
+                StagedMutation::Create { kind, .. } => (kind.as_str(), "create", "*"),
+                StagedMutation::Update { kind, id, .. } => (kind.as_str(), "update", id.as_str()),
+                StagedMutation::Delete { kind, id } => (kind.as_str(), "delete", id.as_str()),
+                StagedMutation::Restore { backup_id } => ("backup", "restore", backup_id.as_str()),
+                StagedMutation::Reorder {
+                    kind,
+                    source_zone_id,
+                    destination_zone_id,
+                    ..
+                } => {
+                    pair = format!("{source_zone_id}/{destination_zone_id}");
+                    (kind.as_str(), "reorder", pair.as_str())
+                }
+            };
+            Self::check_write_rule(caller, tool, Some(need)).map_err(|error| {
+                Box::new(tool_error(format!(
+                    "{refusal}: mutation {index}: {error}; nothing was written"
+                )))
+            })?;
+        }
+        Ok(())
     }
 
     /// Enforce the direct-commit gate for an operational action that mutates
@@ -1662,13 +1718,6 @@ impl UnifiServer {
             return *result;
         }
 
-        // Change sets have no per-rule check yet, so a token with rules is
-        // refused outright rather than left unlimited here.
-        if let Err(result) = Self::authorize_write_rule(caller.as_ref(), "unifi_stage_change", None)
-        {
-            return *result;
-        }
-
         let mut mutations = Vec::new();
 
         for spec in args.mutations {
@@ -1704,6 +1753,16 @@ impl UnifiServer {
         // unifi_validate_change_set, which a caller can skip entirely.
         if let Err(e) = check_writable_fields(&mutations) {
             return tool_error(format!("staged mutation refused: {e}"));
+        }
+
+        // Before the pre-image is read, and before lab mode can approve.
+        if let Err(result) = Self::authorize_write_plan(
+            caller.as_ref(),
+            "unifi_stage_change",
+            "staged mutation refused",
+            &mutations,
+        ) {
+            return *result;
         }
 
         // Re-captured over the whole plan, not only the new mutations: the
@@ -2237,14 +2296,6 @@ impl UnifiServer {
             return *result;
         }
 
-        // Change sets have no per-rule check yet, so a token with rules is
-        // refused outright rather than left unlimited here.
-        if let Err(result) =
-            Self::authorize_write_rule(caller.as_ref(), "unifi_apply_change_set", None)
-        {
-            return *result;
-        }
-
         // Claim first, and only then read the plan. The claim is the single
         // legal route from `Approved` to `Applying`, and it does the check and
         // the write under one lock -- so two concurrent applies cannot both
@@ -2272,6 +2323,26 @@ impl UnifiServer {
                 error.field(),
                 error.message()
             ));
+        }
+
+        // The applying caller's rules, over the whole plan and before the
+        // claim so that a refusal does not spend the approval. Reading early
+        // is safe: a stored plan is fixed once its record exists.
+        if Self::has_write_rules(caller.as_ref()) {
+            let record = match self.record_for(&args.change_set_id, &args.controller).await {
+                Ok(record) => record,
+                Err(result) => return *result,
+            };
+            if let Err(result) = Self::plan_of(&record).and_then(|(mutations, _)| {
+                Self::authorize_write_plan(
+                    caller.as_ref(),
+                    "unifi_apply_change_set",
+                    "apply refused",
+                    &mutations,
+                )
+            }) {
+                return *result;
+            }
         }
 
         let claimed = match self
