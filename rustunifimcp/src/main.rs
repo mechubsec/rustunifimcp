@@ -141,35 +141,35 @@ fn parse_sites(values: Vec<String>) -> Result<UnifiGrant> {
         return Ok(UnifiGrant {
             sites: ScopeSet::Wildcard,
             self_approval: false,
+            write: None,
         });
     }
     Ok(UnifiGrant {
         sites: ScopeSet::Allowlist(values),
         self_approval: false,
+        write: None,
     })
 }
 
-/// The sites an existing token is restricted to, for a `set-scope` that records
-/// the self-approval opt-in without restating `--sites`.
+/// An existing token's grant, for a `set-scope` that replaces it and must keep
+/// what the command line does not restate.
 ///
-/// A grantless token (unrestricted by site) and a token that is not in the
-/// store both come back as [`ScopeSet::Wildcard`]; the latter is then refused
-/// by `set-scope` itself as a nonexistent token.
-fn existing_sites(tokens_file: &Path, name: &str) -> Result<ScopeSet> {
+/// `None` for a grantless token and for a token that is not in the store; the
+/// latter is then refused by `set-scope` itself as a nonexistent token.
+fn existing_grant(tokens_file: &Path, name: &str) -> Result<Option<UnifiGrant>> {
     let store_file =
         mecmcp_auth::TokenStoreFile::<UnifiGrant>::load(tokens_file).with_context(|| {
             format!(
-                "reading {} to preserve the token's sites",
+                "reading {} to preserve the token's grant",
                 tokens_file.display()
             )
         })?;
-    let sites = store_file
+    Ok(store_file
         .store()
         .entries()
         .iter()
         .find(|entry| entry.name == name)
-        .and_then(|entry| entry.grant.as_ref().map(|grant| grant.sites.clone()));
-    Ok(sites.unwrap_or(ScopeSet::Wildcard))
+        .and_then(|entry| entry.grant.clone()))
 }
 
 /// Convert `TokenCommand` to `TokenAction`, building a [`UnifiGrant`] from
@@ -212,6 +212,7 @@ fn token_command_to_action(command: TokenCommand) -> Result<(TokenAction, Option
                 let recorded = grant.get_or_insert(UnifiGrant {
                     sites: ScopeSet::Wildcard,
                     self_approval: false,
+                    write: None,
                 });
                 recorded.self_approval = true;
             }
@@ -270,15 +271,16 @@ fn token_command_to_action(command: TokenCommand) -> Result<(TokenAction, Option
             server_pid,
         } => {
             let mut grant = sites.map(parse_sites).transpose()?;
-            if allow_self_approval {
-                let mut recorded = match grant {
-                    Some(explicit) => explicit,
-                    None => UnifiGrant {
-                        sites: existing_sites(&tokens_file, &name)?,
-                        self_approval: false,
-                    },
-                };
-                recorded.self_approval = true;
+            if grant.is_some() || allow_self_approval {
+                let existing = existing_grant(&tokens_file, &name)?;
+                let mut recorded = grant.or_else(|| existing.clone()).unwrap_or(UnifiGrant {
+                    sites: ScopeSet::Wildcard,
+                    self_approval: false,
+                    write: None,
+                });
+                // Replacing the grant must not drop the write rules.
+                recorded.write = existing.and_then(|existing| existing.write);
+                recorded.self_approval |= allow_self_approval;
                 grant = Some(recorded);
             }
             Ok((
@@ -1542,6 +1544,7 @@ mod tests {
         let grant = UnifiGrant {
             sites: ScopeSet::Wildcard,
             self_approval: opted_in,
+            write: None,
         };
         token_startup_warnings([("t", tools, Some(&grant))], lab_mode, KNOWN)
     }
@@ -1896,9 +1899,10 @@ mod tests {
     /// site scope after issuance.
     #[test]
     fn token_command_to_action_set_scope_with_sites_builds_a_grant() {
-        use std::path::PathBuf;
+        let tokens = tempfile::NamedTempFile::new().expect("temp file");
+        std::fs::write(tokens.path(), r#"{"version":1,"tokens":[]}"#).expect("write store");
         let command = TokenCommand::SetScope {
-            tokens_file: PathBuf::from("/tmp/tokens.json"),
+            tokens_file: tokens.path().to_path_buf(),
             name: "test".to_string(),
             devices: None,
             tools: None,

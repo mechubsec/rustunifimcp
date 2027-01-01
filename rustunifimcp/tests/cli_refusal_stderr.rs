@@ -376,6 +376,52 @@ fn token_set_scope_records_self_approval_and_preserves_sites() {
     assert_eq!(grant["sites"], serde_json::json!(["site-a"]));
 }
 
+/// `set-scope --sites` replaces the grant, and must not drop the write rules
+/// with it: that would silently widen the token.
+#[test]
+fn token_set_scope_sites_keeps_the_write_rules() {
+    let tokens = tokens_file();
+    let path = tokens.path().to_str().expect("utf-8 path");
+    let minted = run(&[
+        "token",
+        "add",
+        "--tokens-file",
+        path,
+        "--name",
+        "op",
+        "--devices",
+        "*",
+        "--tools",
+        "unifi_device_action",
+        "--sites",
+        "site-a",
+    ]);
+    assert!(minted.status.success(), "{}", stderr_of(&minted));
+
+    // No `--write` flag yet, so the rule goes in by hand.
+    let raw = std::fs::read_to_string(tokens.path()).expect("read tokens file");
+    let mut file: serde_json::Value = serde_json::from_str(&raw).expect("json");
+    file["tokens"][0]["grant"]["write"] = serde_json::json!(["device:restart:*"]);
+    std::fs::write(tokens.path(), file.to_string()).expect("write tokens file");
+
+    let updated = run(&[
+        "token",
+        "set-scope",
+        "--tokens-file",
+        path,
+        "--name",
+        "op",
+        "--sites",
+        "site-b",
+        "--yes",
+    ]);
+    assert!(updated.status.success(), "{}", stderr_of(&updated));
+
+    let grant = &stored_entry(tokens.path(), "op")["grant"];
+    assert_eq!(grant["sites"], serde_json::json!(["site-b"]));
+    assert_eq!(grant["write"], serde_json::json!(["device:restart:*"]));
+}
+
 /// The refusal tells a lab-mode operator how to opt in.
 #[test]
 fn combined_scope_refusal_names_the_opt_in() {

@@ -24,6 +24,7 @@ use rustunifimcp_core::inventory::ControllerRegistry;
 use rustunifimcp_core::tools::TOOL_NAMES;
 use std::io::Write;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
@@ -32,6 +33,11 @@ use tokio_util::sync::CancellationToken;
 /// cases) or reaches a fast, deterministic connection failure (the allowed
 /// cases) -- neither needs a real UniFi controller.
 fn registry_with_unreachable_controller() -> Arc<ControllerRegistry> {
+    registry_at(1)
+}
+
+/// [`registry_with_unreachable_controller`] on a chosen loopback port.
+fn registry_at(port: u16) -> Arc<ControllerRegistry> {
     let mut key = tempfile::NamedTempFile::new().expect("create api key file");
     key.write_all(b"dummy-api-key\n").expect("write api key");
     key.flush().expect("flush api key");
@@ -45,7 +51,7 @@ fn registry_with_unreachable_controller() -> Arc<ControllerRegistry> {
 
     let mut controllers = tempfile::NamedTempFile::new().expect("create controllers file");
     let body = format!(
-        r#"{{"version":1,"devices":{{"home":{{"endpoint":"https://127.0.0.1:1","site":"default","api_key_file":"{}","allow_private_api":true}}}}}}"#,
+        r#"{{"version":1,"devices":{{"home":{{"endpoint":"https://127.0.0.1:{port}","site":"default","api_key_file":"{}","allow_private_api":true}}}}}}"#,
         key_path.display()
     );
     controllers
@@ -76,14 +82,25 @@ fn mint_token_for(
     sites: Option<Vec<String>>,
     tools: &[&str],
 ) -> String {
+    let grant = sites.map(|sites| UnifiGrant {
+        sites: ScopeSet::Allowlist(sites),
+        self_approval: false,
+        write: None,
+    });
+    mint_grant(path, name, grant, tools)
+}
+
+/// [`mint_token_for`] with the whole grant chosen.
+fn mint_grant(
+    path: &std::path::Path,
+    name: &str,
+    grant: Option<UnifiGrant>,
+    tools: &[&str],
+) -> String {
     let known = KnownNames {
         devices: None,
         tools: TOOL_NAMES,
     };
-    let grant = sites.map(|sites| UnifiGrant {
-        sites: ScopeSet::Allowlist(sites),
-        self_approval: false,
-    });
     let secret = TokenStoreFile::<UnifiGrant>::add_with_options(
         path,
         name,
@@ -114,9 +131,22 @@ async fn start_server_in(
     token_store: Arc<TokenStoreFile<UnifiGrant>>,
     lab_mode: bool,
 ) -> (String, CancellationToken, tokio::task::JoinHandle<()>) {
+    start_server_with(
+        token_store,
+        lab_mode,
+        registry_with_unreachable_controller(),
+    )
+    .await
+}
+
+/// [`start_server_in`] with the controller inventory and direct commit chosen.
+async fn start_server_with(
+    token_store: Arc<TokenStoreFile<UnifiGrant>>,
+    lab_mode: bool,
+    registry: Arc<ControllerRegistry>,
+) -> (String, CancellationToken, tokio::task::JoinHandle<()>) {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
-    let registry = registry_with_unreachable_controller();
     let coordinator = rustunifimcp::changeset_state::build_coordinator(
         None,
         Duration::from_secs(300),
@@ -130,7 +160,7 @@ async fn start_server_in(
         lab_mode,
         coordinator,
         None,
-        mecmcp_audit::DirectCommitPolicy::new(false),
+        mecmcp_audit::DirectCommitPolicy::new(true),
     )
     .expect("server");
 
@@ -447,6 +477,192 @@ async fn change_sets_are_held_to_the_site_grant_at_stage_and_apply() {
         !text.contains("not authorized to write to site") && text.contains("\"state\""),
         "a granted token must still reach apply: {text}"
     );
+
+    shutdown.cancel();
+    task.abort();
+}
+
+#[test]
+fn a_token_file_with_an_unknown_write_rule_does_not_load() {
+    let tokens_dir = tempfile::tempdir().expect("tempdir");
+    let tokens_path = tokens_dir.path().join("tokens.json");
+    mint_grant(
+        &tokens_path,
+        "typo",
+        limited_grant(&["client:block:*"]),
+        &["unifi_client_action"],
+    );
+    let text = std::fs::read_to_string(&tokens_path).expect("read");
+    std::fs::write(
+        &tokens_path,
+        text.replace("client:block:*", "client:blok:*"),
+    )
+    .expect("write");
+    assert!(TokenStoreFile::<UnifiGrant>::load(&tokens_path).is_err());
+}
+
+/// A controller stand-in that counts connections and answers none.
+fn counting_controller() -> (u16, Arc<AtomicUsize>) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = listener.local_addr().expect("local addr").port();
+    let connections = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&connections);
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            counter.fetch_add(1, Ordering::SeqCst);
+            drop(stream);
+        }
+    });
+    (port, connections)
+}
+
+fn limited_grant(rules: &[&str]) -> Option<UnifiGrant> {
+    Some(UnifiGrant {
+        sites: ScopeSet::Wildcard,
+        self_approval: false,
+        write: Some(rules.iter().map(|rule| (*rule).to_owned()).collect()),
+    })
+}
+
+#[tokio::test]
+async fn write_rules_limit_operational_tools_before_the_controller_is_reached() {
+    let tokens_dir = tempfile::tempdir().expect("tempdir");
+    let tokens_path = tokens_dir.path().join("tokens.json");
+    let tools = &[
+        "unifi_device_action",
+        "unifi_client_action",
+        "unifi_backup_action",
+        "unifi_add_controller",
+    ];
+    let limited = mint_grant(
+        &tokens_path,
+        "ap-restarter",
+        limited_grant(&["device:restart:00:00:5E:00:53:01"]),
+        tools,
+    );
+    let grantless = mint_grant(&tokens_path, "legacy-writer", None, tools);
+    let store = Arc::new(TokenStoreFile::<UnifiGrant>::load(&tokens_path).expect("load store"));
+    let (port, connections) = counting_controller();
+    let (base_url, shutdown, task) = start_server_with(store, false, registry_at(port)).await;
+
+    let device = |mac: &str, action: &str| serde_json::json!({"controller": "home", "device": mac, "action": action});
+    let refusals = [
+        (
+            "unifi_device_action",
+            device("00:00:5e:00:53:02", "restart"),
+            "device:restart is not permitted on 00:00:5e:00:53:02",
+        ),
+        (
+            "unifi_device_action",
+            device("00:00:5e:00:53:01", "locate"),
+            "no write rule for device:locate",
+        ),
+        (
+            "unifi_client_action",
+            serde_json::json!({"controller": "home", "client": "00:00:5e:00:53:01", "action": "block"}),
+            "no write rule for client:block",
+        ),
+        (
+            "unifi_backup_action",
+            serde_json::json!({"controller": "home", "action": "trigger"}),
+            "no write rule for backup:trigger",
+        ),
+        (
+            "unifi_add_controller",
+            serde_json::json!({}),
+            "not available to a caller with write rules",
+        ),
+    ];
+    for (tool, arguments, expected) in refusals {
+        let (failed, text) = call_tool(&base_url, &limited, tool, arguments).await;
+        assert!(
+            failed && text.contains("ap-restarter") && text.contains(expected),
+            "{tool}: {text}"
+        );
+    }
+    assert_eq!(
+        connections.load(Ordering::SeqCst),
+        0,
+        "a refusal reached the controller"
+    );
+
+    // Allowed by rule (MAC case differs), `list` needs none, and a token
+    // without rules is not limited: each gets as far as the controller.
+    for (bearer, tool, arguments) in [
+        (
+            &limited,
+            "unifi_device_action",
+            device("00:00:5e:00:53:01", "restart"),
+        ),
+        (
+            &limited,
+            "unifi_backup_action",
+            serde_json::json!({"controller": "home", "action": "list"}),
+        ),
+        (
+            &grantless,
+            "unifi_device_action",
+            device("00:00:5e:00:53:02", "locate"),
+        ),
+    ] {
+        let before = connections.load(Ordering::SeqCst);
+        let (_, text) = call_tool(&base_url, bearer, tool, arguments).await;
+        assert!(!text.contains("is not allowed"), "{tool}: {text}");
+        assert!(
+            connections.load(Ordering::SeqCst) > before,
+            "{tool}: {text}"
+        );
+    }
+
+    shutdown.cancel();
+    task.abort();
+}
+
+#[tokio::test]
+async fn a_token_with_write_rules_cannot_stage_or_apply_a_change_set() {
+    let tokens_dir = tempfile::tempdir().expect("tempdir");
+    let tokens_path = tokens_dir.path().join("tokens.json");
+    // The rule covers the mutation itself: stage and apply still refuse.
+    let limited = mint_grant(
+        &tokens_path,
+        "fg-sync",
+        limited_grant(&["firewall_group:create:*"]),
+        CHANGE_SET_TOOLS,
+    );
+    let grantless = mint_grant(&tokens_path, "legacy-writer", None, CHANGE_SET_TOOLS);
+    let store = Arc::new(TokenStoreFile::<UnifiGrant>::load(&tokens_path).expect("load store"));
+    let (port, connections) = counting_controller();
+    let (base_url, shutdown, task) = start_server_with(store, true, registry_at(port)).await;
+
+    let (_, failed, text) = create_and_stage(&base_url, &limited).await;
+    assert!(
+        failed && text.contains("not available to a caller with write rules"),
+        "stage: {text}"
+    );
+
+    let (id, failed, text) = create_and_stage(&base_url, &grantless).await;
+    assert!(!failed, "stage: {text}");
+
+    let arguments = serde_json::json!({"controller": "home", "change_set_id": id});
+    let (failed, text) = call_tool(
+        &base_url,
+        &limited,
+        "unifi_apply_change_set",
+        arguments.clone(),
+    )
+    .await;
+    assert!(
+        failed && text.contains("not available to a caller with write rules"),
+        "apply: {text}"
+    );
+    assert_eq!(
+        connections.load(Ordering::SeqCst),
+        0,
+        "a refusal reached the controller"
+    );
+
+    let (_, text) = call_tool(&base_url, &grantless, "unifi_get_change_set", arguments).await;
+    assert!(text.contains("approved"), "the approval was spent: {text}");
 
     shutdown.cancel();
     task.abort();
