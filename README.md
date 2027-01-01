@@ -27,11 +27,11 @@ This runs the released container image over stdio for one user. You need Docker,
 cosign verify \
   --certificate-identity-regexp '^https://github\.com/mechubsec/rustunifimcp/\.github/workflows/release-image\.yml@' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  --certificate-github-workflow-ref refs/tags/v0.10.1 \
-  ghcr.io/mechubsec/rustunifimcp:0.10.1
+  --certificate-github-workflow-ref refs/tags/v0.11.0 \
+  ghcr.io/mechubsec/rustunifimcp:0.11.0
 
 mkdir -p unifimcp/etc unifimcp/state && cd unifimcp
-curl -fsSL -o etc/controllers.json https://raw.githubusercontent.com/mechubsec/rustunifimcp/v0.10.1/packaging/examples/controllers.example.json
+curl -fsSL -o etc/controllers.json https://raw.githubusercontent.com/mechubsec/rustunifimcp/v0.11.0/packaging/examples/controllers.example.json
 touch etc/api.key
 chmod 0600 etc/controllers.json etc/api.key
 ```
@@ -43,7 +43,7 @@ Then register the server with your MCP client, from the same folder. For Claude 
 ```bash
 claude mcp add unifi -- docker run --rm -i --user "$(id -u):$(id -g)" \
   -v "$PWD/etc:/etc/unifimcp:ro" -v "$PWD/state:/var/lib/unifimcp" \
-  ghcr.io/mechubsec/rustunifimcp:0.10.1 --transport stdio
+  ghcr.io/mechubsec/rustunifimcp:0.11.0 --transport stdio
 ```
 
 To run it as a network service with bearer tokens, follow the [Docker](docs/HOW-TO-SETUP-DOCKER.md) or [Debian 13 LXC](docs/HOW-TO-SETUP-LXC.md) guide.
@@ -53,7 +53,7 @@ To run it as a network service with bearer tokens, follow the [Docker](docs/HOW-
 Paste this into your AI coding agent:
 
 ```text
-Install rustunifimcp 0.10.1 from https://github.com/mechubsec/rustunifimcp for use over stdio.
+Install rustunifimcp 0.11.0 from https://github.com/mechubsec/rustunifimcp for use over stdio.
 It is beta software: use it only with a lab UniFi controller.
 It needs Docker, cosign, and a controller on UniFi Network 10.5.67 or UniFi OS Server 5.1.37
 or newer. Tell me before you install anything, and ask me for the controller version.
