@@ -7,14 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0] - 2027-01-01
+
 ### Added
 
 - Write rules narrow a token to named actions and objects, such as restarting one access point or
   updating one firewall group: `token add --write`, and `token set-scope --write` or
   `--write-unrestricted` (#231). See [Write rules](docs/reference.md#write-rules). Tokens without
   rules work as before, and the server names those that hold a write tool in a startup warning.
-  **Before downgrading, revoke limited tokens or remove their rules: 0.10.1 and earlier reject the
-  whole token file if one token has them.**
+  **Before downgrading, see below: 0.10.1 and earlier reject the whole token file if one token has
+  rules.** The server then does not start, and `token` commands, including `revoke`, fail. A running
+  older server sent SIGHUP keeps its previous tokens, so a revocation in that file does not take
+  effect. Before you install an older binary, do one of these with the **0.11.0** one:
+  - Revoke each limited token: `rustunifimcp token revoke --tokens-file <file> --name <name>`.
+  - Remove its rules, which widens the token:
+    `rustunifimcp token set-scope --tokens-file <file> --name <name> --write-unrestricted --yes`.
+
+  Or restore a copy of `tokens.json` taken before the upgrade. That also brings back any token
+  revoked since, so revoke those again. See
+  [Before you downgrade](docs/reference.md#before-you-downgrade).
 
 ### Security
 
@@ -27,6 +38,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A fresh LXC install now starts: `install.sh` repeats `--allowed-host` and `--allowed-origin` for
   each value instead of writing two values after one flag (#239).
+- The `--allow-direct-commit` help and the startup log name `adopt`, `upgrade` and `port_action`
+  among the actions refused without the flag.
+
+### Changed
+
+- Dependencies: tokio 1.55.1, uuid 1.30.0, thiserror 2.0.27, async-trait 0.1.95, and a newer Rust
+  builder image.
 
 ## [0.10.1] - 2026-12-26
 
