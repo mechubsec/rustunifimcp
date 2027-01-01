@@ -103,7 +103,7 @@ echo 'your-api-key-here' > etc/api.key
 Set the image (section 3 replaces this tag with a pinned digest and verifies it):
 
 ```bash
-image=ghcr.io/mechubsec/rustunifimcp:0.10.1
+image=ghcr.io/mechubsec/rustunifimcp:0.11.0
 ```
 
 Mint a bearer token with the same image — no host binary needed. Override the
@@ -171,12 +171,12 @@ is empty if the image has not been pulled). This replaces the tag in `$image`
 from section 1:
 
 ```bash
-docker pull ghcr.io/mechubsec/rustunifimcp:0.10.1
-image=$(docker inspect ghcr.io/mechubsec/rustunifimcp:0.10.1 \
+docker pull ghcr.io/mechubsec/rustunifimcp:0.11.0
+image=$(docker inspect ghcr.io/mechubsec/rustunifimcp:0.11.0 \
     --format '{{index .RepoDigests 0}}')
 ```
 
-The Docker Hub copy (`docker.io/mechub/rustunifimcp:0.10.1`) has the same digest;
+The Docker Hub copy (`docker.io/mechub/rustunifimcp:0.11.0`) has the same digest;
 the three checks below pass against either registry.
 
 Record the digest value wherever the deployment is tracked — it identifies the
