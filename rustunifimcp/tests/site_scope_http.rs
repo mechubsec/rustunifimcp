@@ -21,7 +21,7 @@ use mecmcp_transport::{LimitsConfig, serve_router, test_client::McpClient};
 use rustunifimcp::grant::UnifiGrant;
 use rustunifimcp::server::UnifiServer;
 use rustunifimcp_core::inventory::ControllerRegistry;
-use rustunifimcp_core::tools::TOOL_NAMES;
+use rustunifimcp_core::tools::{TOOL_NAMES, WRITE_TOOLS};
 use std::io::Write;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -618,41 +618,149 @@ async fn write_rules_limit_operational_tools_before_the_controller_is_reached() 
     task.abort();
 }
 
+/// Open a draft and return its id.
+async fn create_change_set(base_url: &str, bearer: &str) -> String {
+    let (failed, text) = call_tool(
+        base_url,
+        bearer,
+        "unifi_create_change_set",
+        serde_json::json!({"controller": "home", "description": "write rules"}),
+    )
+    .await;
+    assert!(!failed, "create: {text}");
+    serde_json::from_str::<serde_json::Value>(&text).expect("json")["change_set_id"]
+        .as_str()
+        .expect("change_set_id")
+        .to_owned()
+}
+
+fn group_create() -> serde_json::Value {
+    serde_json::json!({
+        "operation": "create",
+        "kind": "firewall_group",
+        "body": {"name": "g", "group_type": "address-group", "group_members": ["192.0.2.1"]},
+    })
+}
+
+/// Staging refuses the whole plan on one uncovered mutation, before the
+/// pre-image is read and before lab mode could approve it.
 #[tokio::test]
-async fn a_token_with_write_rules_cannot_stage_or_apply_a_change_set() {
+async fn write_rules_are_checked_over_the_whole_plan_at_stage() {
     let tokens_dir = tempfile::tempdir().expect("tempdir");
     let tokens_path = tokens_dir.path().join("tokens.json");
-    // The rule covers the mutation itself: stage and apply still refuse.
+    // Wildcards on other subjects must not reach `backup:restore`.
     let limited = mint_grant(
+        &tokens_path,
+        "fg-sync",
+        limited_grant(&[
+            "firewall_group:create:*",
+            "firewall_group:update:abc",
+            "network:delete:*",
+            "backup:trigger:*",
+            "backup:restore:good",
+            "firewall_policy:reorder:za/zb",
+        ]),
+        CHANGE_SET_TOOLS,
+    );
+    let store = Arc::new(TokenStoreFile::<UnifiGrant>::load(&tokens_path).expect("load store"));
+    let (port, connections) = counting_controller();
+    let (base_url, shutdown, task) = start_server_with(store, true, registry_at(port)).await;
+    let id = create_change_set(&base_url, &limited).await;
+
+    let stage = |mutations: serde_json::Value| {
+        let arguments = serde_json::json!({
+            "controller": "home", "change_set_id": id, "mutations": mutations,
+        });
+        call_tool(&base_url, &limited, "unifi_stage_change", arguments)
+    };
+    let update = |id: &str| serde_json::json!({"operation": "update", "kind": "firewall_group", "id": id, "body": {"name": "g"}});
+    let restore = |backup: &str| serde_json::json!({"operation": "restore", "backup_id": backup});
+    let reorder = |source: &str, dest: &str| {
+        serde_json::json!({
+            "operation": "reorder", "kind": "firewall_policy",
+            "source_zone_id": source, "destination_zone_id": dest, "order": ["p"],
+        })
+    };
+
+    for (mutations, expected) in [
+        (
+            serde_json::json!([update("abc"), update("def")]),
+            "mutation 1: caller 'fg-sync' is not allowed this object: \
+             firewall_group:update is not permitted on def",
+        ),
+        (
+            serde_json::json!([{"operation": "delete", "kind": "firewall_group", "id": "abc"}]),
+            "no write rule for firewall_group:delete",
+        ),
+        (
+            serde_json::json!([restore("other")]),
+            "backup:restore is not permitted on other",
+        ),
+        (
+            serde_json::json!([reorder("zb", "za")]),
+            "firewall_policy:reorder is not permitted on zb/za",
+        ),
+    ] {
+        let (failed, text) = stage(mutations).await;
+        assert!(
+            failed && text.contains(expected) && text.contains("nothing was written"),
+            "{expected}: {text}"
+        );
+    }
+    assert_eq!(
+        connections.load(Ordering::SeqCst),
+        0,
+        "a refusal read the controller"
+    );
+
+    // A permitted reorder gets as far as the pre-image read.
+    let (_, text) = stage(serde_json::json!([reorder("za", "zb")])).await;
+    assert!(!text.contains("is not allowed"), "{text}");
+    assert!(connections.load(Ordering::SeqCst) > 0, "{text}");
+
+    // The refusals left the draft open, and a covered plan stages.
+    let (failed, text) = stage(serde_json::json!([group_create(), restore("good")])).await;
+    assert!(!failed, "{text}");
+
+    shutdown.cancel();
+    task.abort();
+}
+
+#[tokio::test]
+async fn apply_checks_the_applying_token_without_spending_the_approval() {
+    let tokens_dir = tempfile::tempdir().expect("tempdir");
+    let tokens_path = tokens_dir.path().join("tokens.json");
+    let narrow = mint_grant(
+        &tokens_path,
+        "narrower",
+        limited_grant(&["firewall_group:update:*"]),
+        CHANGE_SET_TOOLS,
+    );
+    let permitted = mint_grant(
         &tokens_path,
         "fg-sync",
         limited_grant(&["firewall_group:create:*"]),
         CHANGE_SET_TOOLS,
     );
-    let grantless = mint_grant(&tokens_path, "legacy-writer", None, CHANGE_SET_TOOLS);
     let store = Arc::new(TokenStoreFile::<UnifiGrant>::load(&tokens_path).expect("load store"));
     let (port, connections) = counting_controller();
     let (base_url, shutdown, task) = start_server_with(store, true, registry_at(port)).await;
 
-    let (_, failed, text) = create_and_stage(&base_url, &limited).await;
-    assert!(
-        failed && text.contains("not available to a caller with write rules"),
-        "stage: {text}"
-    );
-
-    let (id, failed, text) = create_and_stage(&base_url, &grantless).await;
+    let (id, failed, text) = create_and_stage(&base_url, &permitted).await;
     assert!(!failed, "stage: {text}");
-
     let arguments = serde_json::json!({"controller": "home", "change_set_id": id});
+
     let (failed, text) = call_tool(
         &base_url,
-        &limited,
+        &narrow,
         "unifi_apply_change_set",
         arguments.clone(),
     )
     .await;
     assert!(
-        failed && text.contains("not available to a caller with write rules"),
+        failed
+            && text.contains("apply refused: mutation 0")
+            && text.contains("firewall_group:create"),
         "apply: {text}"
     );
     assert_eq!(
@@ -660,10 +768,48 @@ async fn a_token_with_write_rules_cannot_stage_or_apply_a_change_set() {
         0,
         "a refusal reached the controller"
     );
-
-    let (_, text) = call_tool(&base_url, &grantless, "unifi_get_change_set", arguments).await;
+    let (_, text) = call_tool(
+        &base_url,
+        &permitted,
+        "unifi_get_change_set",
+        arguments.clone(),
+    )
+    .await;
     assert!(text.contains("approved"), "the approval was spent: {text}");
+
+    let (_, text) = call_tool(&base_url, &permitted, "unifi_apply_change_set", arguments).await;
+    assert!(!text.contains("is not allowed"), "{text}");
+    assert!(connections.load(Ordering::SeqCst) > 0, "{text}");
 
     shutdown.cancel();
     task.abort();
+}
+
+/// A new write tool must be put in one of these lists, so it cannot ship
+/// without a decision about write rules.
+#[test]
+fn every_write_tool_is_classified_for_write_rules() {
+    /// Refused unless a token's rules cover the call.
+    const CHECKED: &[&str] = &[
+        "unifi_add_controller",
+        "unifi_device_action",
+        "unifi_client_action",
+        "unifi_backup_action",
+        "unifi_stage_change",
+        "unifi_apply_change_set",
+    ];
+    /// Writes nothing to the controller; approving is review (design D3).
+    const EXEMPT: &[&str] = &[
+        "unifi_create_change_set",
+        "unifi_diff_change_set",
+        "unifi_validate_change_set",
+        "unifi_approve_change_set",
+        "unifi_get_change_set",
+        "unifi_cancel_change_set",
+    ];
+    let mut classified = [CHECKED, EXEMPT].concat();
+    classified.sort_unstable();
+    let mut registered = WRITE_TOOLS.to_vec();
+    registered.sort_unstable();
+    assert_eq!(classified, registered);
 }
